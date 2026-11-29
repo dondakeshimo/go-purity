@@ -68,6 +68,11 @@ This matches spec case F.26. Keep pure helpers in the analyzed package, or
 extend the built-in allowlist in `purity/external.go`, until cross-package
 verdicts are supported.
 
+Because each package is analyzed independently, the analyzer runs the core in
+open-world mode: calls through interface values or function parameters are
+`UNKNOWN` unless they have a static callee. A local implementation cannot
+prove that a caller outside the package will not supply an impure one.
+
 As a follow-up, purity verdicts will be exported and imported as
 `go/analysis` facts. This will let a package reuse the verdict of an annotated
 function in a dependency without rebuilding SSA for that dependency. It will

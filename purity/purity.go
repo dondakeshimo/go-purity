@@ -56,10 +56,15 @@ const (
 )
 
 // Config configures an Analyzer. The zero value is a valid configuration
-// (ReadWeak, default allowlist/denylist).
+// (ReadWeak, closed-world, default allowlist/denylist).
 type Config struct {
 	// ReadPolicy selects the read policy. The zero value is ReadWeak.
 	ReadPolicy ReadPolicy //exhaustruct:optional
+	// OpenWorld treats every dynamic call (interface method or function value)
+	// as unresolved unless it has a static callee. Set this when prog does not
+	// contain every possible implementation, such as when analyzing a single
+	// package with go/analysis. The zero value assumes a closed, whole program.
+	OpenWorld bool //exhaustruct:optional
 }
 
 // ReasonCode identifies why a function was classified as Impure or Unknown.

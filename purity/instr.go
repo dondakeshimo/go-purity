@@ -206,7 +206,13 @@ func (a *Analyzer) handleCall(cc *ssa.CallCommon, site ssa.CallInstruction, kind
 		return
 	}
 
-	// Dynamic dispatch.
+	// Dynamic dispatch. In an open world, CHA candidates from the current
+	// program are not exhaustive: callers outside prog may supply callback
+	// functions or interface implementations. Keep such calls UNKNOWN.
+	if a.cfg.OpenWorld {
+		info.addReason(Reason{Code: RIndirectCall, Pos: pos})
+		return
+	}
 	callees := dynamicCallees(cg, info.fn, site)
 	if len(callees) == 0 {
 		info.addReason(Reason{Code: RIndirectCall, Pos: pos})

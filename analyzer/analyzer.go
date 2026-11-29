@@ -74,7 +74,7 @@ func run(pass *analysis.Pass) (any, error) {
 		funcs = append(funcs, t.fn)
 	}
 
-	cfg := purity.Config{ReadPolicy: purity.ReadWeak}
+	cfg := purity.Config{ReadPolicy: purity.ReadWeak, OpenWorld: true}
 	if strictEnabled(pass.Analyzer) {
 		cfg.ReadPolicy = purity.ReadStrict
 	}
