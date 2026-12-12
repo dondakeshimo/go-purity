@@ -1,7 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"github.com/dondakeshimo/go-purity/analyzer"
+	"golang.org/x/tools/go/analysis/singlechecker"
+)
 
 func main() {
-	fmt.Println("Hello world!")
+	singlechecker.Main(analyzer.Analyzer)
 }

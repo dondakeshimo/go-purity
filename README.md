@@ -8,15 +8,14 @@ Purity is one of the most important aspects of FP. It is easy to apply to Go pro
 
 ## Status
 
-> Last updated: 2026-11-07
-
-The purity analysis **core** is implemented. The frontend (CLI / analyzer) is not implemented yet.
+> Last updated: 2026-11-28
 
 | Component | Status |
 |---|---|
 | Core purity analysis (`purity` package) | ✅ Implemented (tests passing) |
 | Purity spec (`docs/purity-spec/`) | ✅ Documented |
-| Frontend (CLI / `go/analysis` analyzer) | 🚧 Not implemented |
+| `go/analysis` analyzer (`analyzer` package) | ✅ Implemented |
+| CLI (via `singlechecker`) | ✅ Implemented |
 | Escape analysis (phase 2) | 🔜 Roadmap |
 
 ### Core library
@@ -37,15 +36,57 @@ See [`docs/purity-spec/`](./docs/purity-spec/) for the purity definition, the un
 
 ## Usage
 
-TBD: This specification is a prototype. It needs brushing up.
+> This specification is a prototype. It needs brushing up.
 
-The frontend is not implemented yet; the `//go:linter purity` directive below is the intended usage.
+Annotate the functions that must be pure with the `//purity:pure`
+directive. The analyzer reports functions it cannot prove pure:
 
 ```go
-//go:linter purity
+//purity:pure
 func AwesomePureFunc(i1 int) int {
     return i1 + 1
 }
+```
+
+Run the analyzer from the module root:
+
+```sh
+go run github.com/dondakeshimo/go-purity@latest ./...
+```
+
+Pass `-strict` to use the strict read policy: reads through pointer, slice, or
+map arguments are then treated as impure (see
+[`docs/purity-spec/`](./docs/purity-spec/)).
+
+### Cross-package limitation
+
+Purity is currently analyzed one package at a time. Calls into another package
+are classified only by the built-in allowlist/denylist; annotated functions in
+other packages are not propagated. Such calls are reported as `UNKNOWN` with
+`RExternalUnmodeled`, even when the callee is itself marked `//purity:pure`.
+This matches spec case F.26. Keep pure helpers in the analyzed package, or
+extend the built-in allowlist in `purity/external.go`, until cross-package
+verdicts are supported.
+
+Because each package is analyzed independently, the analyzer runs the core in
+open-world mode: calls through interface values or function parameters are
+`UNKNOWN` unless they have a static callee. A local implementation cannot
+prove that a caller outside the package will not supply an impure one.
+
+As a follow-up, purity verdicts will be exported and imported as
+`go/analysis` facts. This will let a package reuse the verdict of an annotated
+function in a dependency without rebuilding SSA for that dependency. It will
+cover direct static calls first; unresolved dynamic dispatch across package
+boundaries will remain `UNKNOWN`.
+
+The `analyzer` package exposes the same check for use with other
+`go/analysis` drivers:
+
+```go
+import "github.com/dondakeshimo/go-purity/analyzer"
+
+// analyzer.Analyzer is ready to use with singlechecker, multichecker, or
+// unitchecker.
 ```
 
 ## Development

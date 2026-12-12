@@ -391,6 +391,35 @@ func f(g func(int) int) int { return g(1) }`
 	})
 }
 
+func TestOpenWorldDynamicDispatch(t *testing.T) {
+	// A local pure implementation must not make a callback or interface
+	// parameter look exhaustively resolved when external callers are possible.
+	src := `package test
+type I interface{ M() int }
+type T struct{}
+func (T) M() int { return 1 }
+func helper() int { return 1 }
+func callback(g func() int) int { return g() }
+func method(i I) int { return i.M() }`
+	prog, fns := testutil.Build(t, src, "callback", "method")
+	rep, err := New(Config{ReadPolicy: ReadWeak, OpenWorld: true}).Analyze(prog, fns)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	for _, fn := range fns {
+		res := rep.Results[fn]
+		if res == nil {
+			t.Fatalf("no result for %q", fn.Name())
+		}
+		if res.Verdict != Unknown {
+			t.Errorf("%s verdict = %v, want %v\nreasons: %s", fn.Name(), res.Verdict, Unknown, formatReasons(res))
+		}
+		if !hasCode(res, RIndirectCall) {
+			t.Errorf("%s missing RIndirectCall in:\n%s", fn.Name(), formatReasons(res))
+		}
+	}
+}
+
 // --- Group 10: read policy ---
 
 func TestReadPolicy(t *testing.T) {
