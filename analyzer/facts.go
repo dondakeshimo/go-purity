@@ -11,28 +11,30 @@ import (
 // purityFactVersion is the version of the PurityFact payload. Bump it whenever
 // the meaning of a fact changes so that stale facts from a previous analyzer
 // version are not reused.
-const purityFactVersion = 1
+const purityFactVersion = 2
 
 // PurityFact records the core verdict for an annotated function so that it can
 // be reused by packages that import it.
 //
-// The fact stores only the verdict and the policy it was computed under. It is
-// not a user assertion: every field comes from the purity core. Values that
-// cannot be encoded faithfully by gob (token.Position, *ssa.Function, ...) are
-// deliberately excluded.
+// The fact stores only the verdict, the policy it was computed under, and
+// whether an impure verdict is provisional. It is not a user assertion: every
+// field comes from the purity core. Values that cannot be encoded faithfully
+// by gob (token.Position, *ssa.Function, ...) are deliberately excluded.
 type PurityFact struct {
-	Verdict purity.Verdict
-	Policy  purity.ReadPolicy
-	Version int
+	Verdict     purity.Verdict
+	Policy      purity.ReadPolicy
+	Version     int
+	Provisional bool //exhaustruct:optional
 }
 
 // AFact marks PurityFact as a go/analysis fact.
 func (*PurityFact) AFact() {}
 
 // usable reports whether the fact was produced by a compatible analyzer
-// version under the same read policy. A mismatched fact is ignored rather than
-// reinterpreted, because a ReadWeak pure verdict may be impure under
-// ReadStrict.
+// version under the same read policy. An incompatible fact is not reused,
+// because a ReadWeak pure verdict may be impure under ReadStrict. The resolver
+// reports such a fact as UNKNOWN instead of falling back to the coarse
+// allowlist/denylist, so an annotated function is never silently reclassified.
 func (f *PurityFact) usable(policy purity.ReadPolicy) bool {
 	return f != nil && f.Version == purityFactVersion && f.Policy == policy
 }
@@ -44,19 +46,22 @@ func (f *PurityFact) usable(policy purity.ReadPolicy) bool {
 // the origin declaration's object, so facts are keyed on the origin and need
 // no per-instantiation variant. Functions without an object (closures,
 // synthetic wrappers) are left to the normal external classification.
-func externalFactResolver(pass *analysis.Pass, policy purity.ReadPolicy) func(*ssa.Function) (purity.Verdict, bool) {
-	return func(fn *ssa.Function) (purity.Verdict, bool) {
+func externalFactResolver(pass *analysis.Pass, policy purity.ReadPolicy) func(*ssa.Function) (purity.ExternalVerdict, bool) {
+	return func(fn *ssa.Function) (purity.ExternalVerdict, bool) {
 		obj, ok := fn.Object().(*types.Func)
 		if !ok {
-			return purity.Unknown, false
+			return purity.ExternalVerdict{Verdict: purity.Unknown}, false
 		}
 		fact := new(PurityFact)
 		if !pass.ImportObjectFact(obj, fact) {
-			return purity.Unknown, false
+			return purity.ExternalVerdict{Verdict: purity.Unknown}, false
 		}
 		if !fact.usable(policy) {
-			return purity.Unknown, false
+			// The function is annotated, but its fact is stale or was computed
+			// under another policy. Keep the fact in charge and stay
+			// conservative rather than consulting the coarse allowlist/denylist.
+			return purity.ExternalVerdict{Verdict: purity.Unknown}, true
 		}
-		return fact.Verdict, true
+		return purity.ExternalVerdict{Verdict: fact.Verdict, Provisional: fact.Provisional}, true
 	}
 }

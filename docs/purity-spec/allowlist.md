@@ -16,7 +16,7 @@
 8. denylist（パッケージ単位）→ `IMPURE`
 9. それ以外 → `UNKNOWN`（`RExternalUnmodeled`）
 
-外部 verdict 解決フックは allowlist/denylist より優先する。annotated 関数の Fact はパッケージ単位の粗いリストより精密であり、`IMPURE` の Fact を allowlist で `PURE` に上書きすると unsound になるため。フックが `ok=false` を返した場合のみ allowlist/denylist にフォールバックする。
+外部 verdict 解決フックは allowlist/denylist より優先する。annotated 関数の Fact はパッケージ単位の粗いリストより精密であり、`IMPURE` の Fact を allowlist で `PURE` に上書きすると unsound になるため。フックが `ok=false` を返した場合のみ allowlist/denylist にフォールバックする。Fact が存在するが version/policy が不一致の場合は、フックが `ok=true` で `UNKNOWN` を返し、allowlist/denylist にはフォールバックしない。
 
 ## ビルトイン
 

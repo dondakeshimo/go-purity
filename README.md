@@ -68,11 +68,13 @@ that fact and reuses the core verdict (`PURE`, `IMPURE`, or `UNKNOWN`)
 instead of treating the call as unmodeled.
 
 Facts are keyed by the declared function object and store the verdict, the
-read policy, and a fact version. A fact produced under a different policy or
-version is ignored, and the call falls back to the built-in
-allowlist/denylist; it is never reinterpreted as pure. Only annotated
-functions get facts, and a fact is the core analysis result rather than a
-promise that the declaration is correct.
+read policy, the fact version, and whether an impure verdict is provisional.
+A fact produced under a different policy or version is not reused: the
+callee is reported as `UNKNOWN` (`RCallsUnknown`) rather than falling back
+to the coarse allowlist/denylist, so an annotated function is never silently
+reclassified. It is never reinterpreted as pure. Only annotated functions
+get facts, and a fact is the core analysis result rather than a promise that
+the declaration is correct.
 
 Remaining limits:
 

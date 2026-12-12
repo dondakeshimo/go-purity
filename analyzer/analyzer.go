@@ -94,9 +94,10 @@ func run(pass *analysis.Pass) (any, error) {
 		// impure and unknown results. Consumers use the fact as a propagated
 		// analysis result, not as proof that the declaration is correct.
 		pass.ExportObjectFact(t.obj, &PurityFact{
-			Verdict: res.Verdict,
-			Policy:  cfg.ReadPolicy,
-			Version: purityFactVersion,
+			Verdict:     res.Verdict,
+			Policy:      cfg.ReadPolicy,
+			Version:     purityFactVersion,
+			Provisional: res.Provisional,
 		})
 		if res.Verdict == purity.Pure {
 			continue

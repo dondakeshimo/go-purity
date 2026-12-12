@@ -68,17 +68,22 @@ func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
 // externalVerdict converts a resolved external verdict into a Verdict and
 // reasons. Unknown facts are reported as RCallsUnknown so callers can tell a
 // propagated "not provable" result from an unmodeled external function.
-func externalVerdict(fn *ssa.Function, v Verdict) (Verdict, []Reason) {
-	switch v {
+func externalVerdict(fn *ssa.Function, v ExternalVerdict) (Verdict, []Reason) {
+	switch v.Verdict {
 	case Pure:
 		return Pure, nil
 	case Impure:
-		return Impure, []Reason{{Code: RCallsImpure, Detail: fullName(fn), Callee: fn}}
+		return Impure, []Reason{{
+			Code:        RCallsImpure,
+			Detail:      fullName(fn),
+			Callee:      fn,
+			Provisional: v.Provisional,
+		}}
 	case Unknown:
 		return Unknown, []Reason{{Code: RCallsUnknown, Detail: fullName(fn), Callee: fn}}
 	default:
 		// An out-of-range verdict cannot prove purity: stay conservative.
-		return Unknown, []Reason{{Code: RExternalUnmodeled, Detail: fullName(fn), Callee: fn}}
+		return Unknown, []Reason{{Code: RCallsUnknown, Detail: fullName(fn), Callee: fn}}
 	}
 }
 

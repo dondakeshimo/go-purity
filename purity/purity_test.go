@@ -510,11 +510,11 @@ import "strings"
 func f(s string) string { return strings.ToUpper(s) }`
 
 	t.Run("resolves impure ahead of allowlist", func(t *testing.T) {
-		hook := func(fn *ssa.Function) (Verdict, bool) {
+		hook := func(fn *ssa.Function) (ExternalVerdict, bool) {
 			if fullName(fn) == "strings.ToUpper" {
-				return Impure, true
+				return ExternalVerdict{Verdict: Impure}, true
 			}
-			return Unknown, false
+			return ExternalVerdict{Verdict: Unknown}, false
 		}
 		prog, fns := testutil.Build(t, src, "f")
 		rep, err := New(Config{External: hook}).Analyze(prog, fns)
@@ -528,11 +528,11 @@ func f(s string) string { return strings.ToUpper(s) }`
 	})
 
 	t.Run("propagates unknown", func(t *testing.T) {
-		hook := func(fn *ssa.Function) (Verdict, bool) {
+		hook := func(fn *ssa.Function) (ExternalVerdict, bool) {
 			if fullName(fn) == "strings.ToUpper" {
-				return Unknown, true
+				return ExternalVerdict{Verdict: Unknown}, true
 			}
-			return Unknown, false
+			return ExternalVerdict{Verdict: Unknown}, false
 		}
 		prog, fns := testutil.Build(t, src, "f")
 		rep, err := New(Config{External: hook}).Analyze(prog, fns)
@@ -545,8 +545,31 @@ func f(s string) string { return strings.ToUpper(s) }`
 		}
 	})
 
+	t.Run("propagates provisional", func(t *testing.T) {
+		hook := func(fn *ssa.Function) (ExternalVerdict, bool) {
+			if fullName(fn) == "strings.ToUpper" {
+				return ExternalVerdict{Verdict: Impure, Provisional: true}, true
+			}
+			return ExternalVerdict{Verdict: Unknown}, false
+		}
+		prog, fns := testutil.Build(t, src, "f")
+		rep, err := New(Config{External: hook}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		res := rep.Results[fns[0]]
+		if res.Verdict != Impure || !res.Provisional {
+			t.Fatalf("verdict = %v, provisional = %v, want Impure/true; reasons: %s", res.Verdict, res.Provisional, formatReasons(res))
+		}
+		for _, r := range res.Reasons {
+			if r.Code == RCallsImpure && !r.Provisional {
+				t.Fatalf("call reason is not provisional; reasons: %s", formatReasons(res))
+			}
+		}
+	})
+
 	t.Run("falls back when unresolved", func(t *testing.T) {
-		hook := func(*ssa.Function) (Verdict, bool) { return Unknown, false }
+		hook := func(*ssa.Function) (ExternalVerdict, bool) { return ExternalVerdict{Verdict: Unknown}, false }
 		prog, fns := testutil.Build(t, src, "f")
 		rep, err := New(Config{External: hook}).Analyze(prog, fns)
 		if err != nil {
@@ -556,4 +579,15 @@ func f(s string) string { return strings.ToUpper(s) }`
 			t.Fatalf("verdict = %v, want Pure; reasons: %s", res.Verdict, formatReasons(res))
 		}
 	})
+}
+
+func TestExternalVerdictInvalid(t *testing.T) {
+	_, fns := testutil.Build(t, "package test\nfunc f() {}", "f")
+	verdict, reasons := externalVerdict(fns[0], ExternalVerdict{Verdict: Verdict(255)})
+	if verdict != Unknown {
+		t.Fatalf("verdict = %v, want Unknown", verdict)
+	}
+	if len(reasons) != 1 || reasons[0].Code != RCallsUnknown {
+		t.Fatalf("reasons = %s, want exactly RCallsUnknown", formatReasons(&Result{Reasons: reasons}))
+	}
 }

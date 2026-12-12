@@ -3,10 +3,13 @@ package analyzer
 import (
 	"bytes"
 	"encoding/gob"
+	"go/types"
 	"path/filepath"
 	"testing"
 
+	"github.com/dondakeshimo/go-purity/internal/testutil"
 	"github.com/dondakeshimo/go-purity/purity"
+	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/analysistest"
 )
 
@@ -36,7 +39,7 @@ func TestAnalyzerFacts(t *testing.T) {
 }
 
 func TestPurityFactGob(t *testing.T) {
-	want := &PurityFact{Verdict: purity.Impure, Policy: purity.ReadStrict, Version: purityFactVersion}
+	want := &PurityFact{Verdict: purity.Impure, Policy: purity.ReadStrict, Version: purityFactVersion, Provisional: true}
 	var buf bytes.Buffer
 	if err := gob.NewEncoder(&buf).Encode(want); err != nil {
 		t.Fatalf("encode fact: %v", err)
@@ -66,4 +69,65 @@ func TestPurityFactUsable(t *testing.T) {
 	if nilFact.usable(purity.ReadWeak) {
 		t.Error("a nil fact must not be usable")
 	}
+}
+
+func TestExternalFactResolver(t *testing.T) {
+	_, fns := testutil.Build(t, "package test\nfunc f() {}", "f")
+	fn := fns[0]
+	obj, ok := fn.Object().(*types.Func)
+	if !ok {
+		t.Fatalf("SSA function object = %T, want *types.Func", fn.Object())
+	}
+
+	t.Run("compatible fact", func(t *testing.T) {
+		pass := &analysis.Pass{
+			ImportObjectFact: func(got types.Object, fact analysis.Fact) bool {
+				if got != obj {
+					t.Errorf("ImportObjectFact object = %v, want %v", got, obj)
+				}
+				pf, ok := fact.(*PurityFact)
+				if !ok {
+					t.Fatalf("fact type = %T, want *PurityFact", fact)
+				}
+				*pf = PurityFact{
+					Verdict:     purity.Impure,
+					Policy:      purity.ReadWeak,
+					Version:     purityFactVersion,
+					Provisional: true,
+				}
+				return true
+			},
+		}
+		got, ok := externalFactResolver(pass, purity.ReadWeak)(fn)
+		if !ok {
+			t.Fatal("resolver declined a compatible fact")
+		}
+		if got.Verdict != purity.Impure || !got.Provisional {
+			t.Fatalf("resolved verdict = %+v, want Impure/provisional", got)
+		}
+	})
+
+	t.Run("incompatible fact stays unknown", func(t *testing.T) {
+		pass := &analysis.Pass{
+			ImportObjectFact: func(types.Object, analysis.Fact) bool {
+				return true // leave the zero-value fact (Pure/ReadWeak/0)
+			},
+		}
+		got, ok := externalFactResolver(pass, purity.ReadWeak)(fn)
+		if !ok {
+			t.Fatal("resolver declined a present fact")
+		}
+		if got.Verdict != purity.Unknown {
+			t.Fatalf("resolved verdict = %+v, want Unknown", got)
+		}
+	})
+
+	t.Run("absent fact declines", func(t *testing.T) {
+		pass := &analysis.Pass{
+			ImportObjectFact: func(types.Object, analysis.Fact) bool { return false },
+		}
+		if got, ok := externalFactResolver(pass, purity.ReadWeak)(fn); ok {
+			t.Fatalf("resolver accepted an absent fact: %+v", got)
+		}
+	})
 }

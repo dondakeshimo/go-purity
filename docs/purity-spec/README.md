@@ -45,10 +45,10 @@
 
 `go/analysis` フロントエンドは、annotated 関数のコア判定結果を object fact（`analyzer.PurityFact`）として export し、依存パッケージの直接的な静的呼び出しで import する。
 
-- Fact は `Verdict` / `ReadPolicy` / `Version` のみを持つ。`token.Position` や `*ssa.Function` など gob 非対応・プロセス依存の値は含めない。
+- Fact は `Verdict` / `ReadPolicy` / `Version` / `Provisional` を持つ。`token.Position` や `*ssa.Function` など gob 非対応・プロセス依存の値は含めない。
 - export 対象は `//purity:pure` で annotated された関数のみ。未 annotated の外部関数は従来どおり allowlist/denylist か `UNKNOWN`。
-- `ReadPolicy` または `Version` が一致しない Fact は採用しない。allowlist/denylist による従来判定にフォールバックし、soundness を優先する。
-- Fact はコアの判定結果であり、ユーザーの宣言を無条件に信用する contract ではない。`IMPURE` / `UNKNOWN` もそのまま伝播する。
+- `ReadPolicy` または `Version` が一致しない Fact は採用せず、`UNKNOWN`（`RCallsUnknown`）として扱う。annotated 関数を粗い allowlist/denylist で再分類しないため、フォールバックはしない。soundness を優先する。
+- Fact はコアの判定結果であり、ユーザーの宣言を無条件に信用する contract ではない。`IMPURE` / `UNKNOWN` もそのまま伝播する。`Provisional` も伝播する。
 - 解決するのは直接的な静的呼び出しのみ。interface method や関数値の動的呼び出しは `OpenWorld` のまま `UNKNOWN`。
 - `go/analysis` の SSA では、ジェネリック関数のインスタンスの object が origin 宣言を指すため、Fact は origin 単位で共有される。型パラメータのメソッド呼び出しは動的ディスパッチとして `UNKNOWN` のままなので、特定のインスタンス化によって Fact が過大に `PURE` になることはない。
 
