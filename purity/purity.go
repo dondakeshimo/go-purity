@@ -65,6 +65,12 @@ type Config struct {
 	// contain every possible implementation, such as when analyzing a single
 	// package with go/analysis. The zero value assumes a closed, whole program.
 	OpenWorld bool //exhaustruct:optional
+	// External resolves the verdict of a function that has no SSA body.
+	// It is consulted after the unsafe/reflect/cgo special cases and before
+	// the built-in allowlist/denylist. Returning ok=false falls through to
+	// the built-in classification. The callback is used by the go/analysis
+	// frontend to import cross-package facts; see analyzer.PurityFact.
+	External func(*ssa.Function) (Verdict, bool) //exhaustruct:optional
 }
 
 // ReasonCode identifies why a function was classified as Impure or Unknown.

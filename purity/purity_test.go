@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/dondakeshimo/go-purity/internal/testutil"
+	"golang.org/x/tools/go/ssa"
 )
 
 // check builds SSA for src, analyzes the function named target, and asserts the
@@ -498,5 +499,61 @@ func TestNoBody(t *testing.T) {
 func f() int { return externalDecl() }
 func externalDecl() int`
 		check(t, src, "f", Unknown, RExternalUnmodeled)
+	})
+}
+
+// TestExternalHook verifies that Config.External takes precedence over the
+// built-in allowlist/denylist and falls back when it declines to resolve.
+func TestExternalHook(t *testing.T) {
+	src := `package test
+import "strings"
+func f(s string) string { return strings.ToUpper(s) }`
+
+	t.Run("resolves impure ahead of allowlist", func(t *testing.T) {
+		hook := func(fn *ssa.Function) (Verdict, bool) {
+			if fullName(fn) == "strings.ToUpper" {
+				return Impure, true
+			}
+			return Unknown, false
+		}
+		prog, fns := testutil.Build(t, src, "f")
+		rep, err := New(Config{External: hook}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		res := rep.Results[fns[0]]
+		if res.Verdict != Impure || !hasCode(res, RCallsImpure) {
+			t.Fatalf("verdict = %v, want Impure/RCallsImpure; reasons: %s", res.Verdict, formatReasons(res))
+		}
+	})
+
+	t.Run("propagates unknown", func(t *testing.T) {
+		hook := func(fn *ssa.Function) (Verdict, bool) {
+			if fullName(fn) == "strings.ToUpper" {
+				return Unknown, true
+			}
+			return Unknown, false
+		}
+		prog, fns := testutil.Build(t, src, "f")
+		rep, err := New(Config{External: hook}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		res := rep.Results[fns[0]]
+		if res.Verdict != Unknown || !hasCode(res, RCallsUnknown) {
+			t.Fatalf("verdict = %v, want Unknown/RCallsUnknown; reasons: %s", res.Verdict, formatReasons(res))
+		}
+	})
+
+	t.Run("falls back when unresolved", func(t *testing.T) {
+		hook := func(*ssa.Function) (Verdict, bool) { return Unknown, false }
+		prog, fns := testutil.Build(t, src, "f")
+		rep, err := New(Config{External: hook}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		if res := rep.Results[fns[0]]; res.Verdict != Pure {
+			t.Fatalf("verdict = %v, want Pure; reasons: %s", res.Verdict, formatReasons(res))
+		}
 	})
 }

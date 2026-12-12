@@ -1,6 +1,6 @@
 # 標準ライブラリ／ビルトイン純粋性 DB
 
-外部関数（SSA 本体を持たない関数）の純粋性は、allowlist（既知純粋）と denylist（非決定・I/O・並行・書込）で判定する。どちらにも無い関数は `UNKNOWN`（→ fail）。
+外部関数（SSA 本体を持たない関数）の純粋性は、allowlist（既知純粋）と denylist（非決定・I/O・並行・書込）で判定する。どちらにも無い関数は `UNKNOWN`（→ fail）。annotated 関数については、`go/analysis` の Fact が allowlist/denylist より優先される（[README.md](./README.md#パッケージ間解決facts)）。
 
 > 本リストは**初期値**であり、今後拡充する。`purity/external.go` の `initAllowlist`/`initDenylist` が実体。
 
@@ -9,11 +9,14 @@
 1. `unsafe` パッケージ → `IMPURE`（`RUnsafe`）
 2. `reflect` パッケージ → `IMPURE`（`RReflect`）
 3. cgo（`import "C"`）→ `IMPURE`（`RCgo`）
-4. allowlist（完全一致）→ `PURE`
-5. denylist（完全一致）→ `IMPURE`
-6. allowlist（パッケージ単位）→ `PURE`
-7. denylist（パッケージ単位）→ `IMPURE`
-8. それ以外 → `UNKNOWN`（`RExternalUnmodeled`）
+4. 外部 verdict 解決フック（`Config.External`、`go/analysis` の Fact など）→ 返された verdict
+5. allowlist（完全一致）→ `PURE`
+6. denylist（完全一致）→ `IMPURE`
+7. allowlist（パッケージ単位）→ `PURE`
+8. denylist（パッケージ単位）→ `IMPURE`
+9. それ以外 → `UNKNOWN`（`RExternalUnmodeled`）
+
+外部 verdict 解決フックは allowlist/denylist より優先する。annotated 関数の Fact はパッケージ単位の粗いリストより精密であり、`IMPURE` の Fact を allowlist で `PURE` に上書きすると unsound になるため。フックが `ok=false` を返した場合のみ allowlist/denylist にフォールバックする。
 
 ## ビルトイン
 

@@ -40,6 +40,15 @@ func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
 		return Impure, []Reason{{Code: RCgo, Detail: fullName(fn), Callee: fn}}
 	}
 
+	// A caller-supplied resolver (for example, go/analysis object facts) is
+	// more precise than the allowlist/denylist, which model packages the
+	// analyzer knows nothing else about. It therefore takes precedence.
+	if a.cfg.External != nil {
+		if v, ok := a.cfg.External(fn); ok {
+			return externalVerdict(fn, v)
+		}
+	}
+
 	name := fullName(fn)
 	if _, ok := a.allowExact[name]; ok {
 		return Pure, nil
@@ -54,6 +63,23 @@ func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
 		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn}}
 	}
 	return Unknown, []Reason{{Code: RExternalUnmodeled, Detail: name, Callee: fn}}
+}
+
+// externalVerdict converts a resolved external verdict into a Verdict and
+// reasons. Unknown facts are reported as RCallsUnknown so callers can tell a
+// propagated "not provable" result from an unmodeled external function.
+func externalVerdict(fn *ssa.Function, v Verdict) (Verdict, []Reason) {
+	switch v {
+	case Pure:
+		return Pure, nil
+	case Impure:
+		return Impure, []Reason{{Code: RCallsImpure, Detail: fullName(fn), Callee: fn}}
+	case Unknown:
+		return Unknown, []Reason{{Code: RCallsUnknown, Detail: fullName(fn), Callee: fn}}
+	default:
+		// An out-of-range verdict cannot prove purity: stay conservative.
+		return Unknown, []Reason{{Code: RExternalUnmodeled, Detail: fullName(fn), Callee: fn}}
+	}
 }
 
 // classifyBuiltin classifies a call to a built-in function. The arguments are

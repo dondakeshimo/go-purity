@@ -31,6 +31,7 @@
 - 解析コアは `*ssa.Program` と対象関数（targets）を入力に取り、対象関数とそこから到達可能な関数を解析する。
 - コールグラフは CHA（Class Hierarchy Analysis）を用いる。純粋性解析には「過大近似（sound）」なコールグラフが必要なため、より精緻だがライブラリ（`main` なし）で過小近似しうる VTA は採用しない。詳細は [aliasing.md](./aliasing.md) 参照。
 - 単一パッケージのみを解析する場合（`go/analysis` フロントエンドなど）は、`Config.OpenWorld` を有効にする。プログラム外の呼び出し元が不純なコールバックやインタフェース実装を渡しうるため、静的解決できない動的呼び出しは `UNKNOWN` とする。
+- annotated 関数の verdict は `go/analysis` の object fact としてパッケージ間で伝播する（[パッケージ間解決（Facts）](#パッケージ間解決facts)）。
 - メモリ書き込みは、書き込み先の「根（root）」によって次のように分類する（詳細は [aliasing.md](./aliasing.md)）。
 
 | 書き込み先 | 判定 |
@@ -39,6 +40,17 @@
 | 参照型引数（ポインタ先・スライス要素・マップ要素） | `IMPURE` |
 | 関数内ローカル割当（`Alloc`/`MakeSlice`/`MakeMap`） | `PURE` |
 | 分類不能（呼び出し戻り値等） | `IMPURE`（`Provisional` フラグ付与） |
+
+## パッケージ間解決（Facts）
+
+`go/analysis` フロントエンドは、annotated 関数のコア判定結果を object fact（`analyzer.PurityFact`）として export し、依存パッケージの直接的な静的呼び出しで import する。
+
+- Fact は `Verdict` / `ReadPolicy` / `Version` のみを持つ。`token.Position` や `*ssa.Function` など gob 非対応・プロセス依存の値は含めない。
+- export 対象は `//purity:pure` で annotated された関数のみ。未 annotated の外部関数は従来どおり allowlist/denylist か `UNKNOWN`。
+- `ReadPolicy` または `Version` が一致しない Fact は採用しない。allowlist/denylist による従来判定にフォールバックし、soundness を優先する。
+- Fact はコアの判定結果であり、ユーザーの宣言を無条件に信用する contract ではない。`IMPURE` / `UNKNOWN` もそのまま伝播する。
+- 解決するのは直接的な静的呼び出しのみ。interface method や関数値の動的呼び出しは `OpenWorld` のまま `UNKNOWN`。
+- `go/analysis` の SSA では、ジェネリック関数のインスタンスの object が origin 宣言を指すため、Fact は origin 単位で共有される。型パラメータのメソッド呼び出しは動的ディスパッチとして `UNKNOWN` のままなので、特定のインスタンス化によって Fact が過大に `PURE` になることはない。
 
 ## 判定根拠（ReasonCode）
 

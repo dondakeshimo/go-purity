@@ -1,7 +1,7 @@
 package strict
 
 //purity:pure
-func Sum(s []int) int { // want `function Sum is impure: RReadParam$`
+func Sum(s []int) int { // want `function Sum is impure: RReadParam$` Sum:"impure 1 1"
 	sum := 0
 	for _, v := range s {
 		sum += v
