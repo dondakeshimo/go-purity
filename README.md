@@ -21,14 +21,16 @@ Requires Go 1.26.0 or newer (see [`go.mod`](./go.mod)).
 go install github.com/dondakeshimo/go-purity@latest
 ```
 
-This installs the `go-purity` binary into `$(go env GOBIN)` (or
-`$(go env GOPATH)/bin`). To run it without installing:
+This installs the `go-purity` binary into the directory named by `GOBIN`, or
+`$(go env GOPATH)/bin` when `GOBIN` is unset. To run it without installing:
 
 ```sh
 go run github.com/dondakeshimo/go-purity@latest ./...
 ```
 
-`go-purity -V=full` reports the version the binary was built from.
+`go version -m <path-to-go-purity>` reports the module version the binary was
+built from. (`-V=full` exists for `go vet`, but it prints a build ID, not the
+module version.)
 
 ## Status
 
