@@ -8,7 +8,7 @@ Purity is one of the most important aspects of FP. It is easy to apply to Go pro
 
 ## Status
 
-> Last updated: 2026-11-28
+> Last updated: 2026-12-12
 
 | Component | Status |
 |---|---|
@@ -16,6 +16,7 @@ Purity is one of the most important aspects of FP. It is easy to apply to Go pro
 | Purity spec (`docs/purity-spec/`) | ✅ Documented |
 | `go/analysis` analyzer (`analyzer` package) | ✅ Implemented |
 | CLI (via `singlechecker`) | ✅ Implemented |
+| Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls |
 | Escape analysis (phase 2) | 🔜 Roadmap |
 
 ### Core library
@@ -58,26 +59,36 @@ Pass `-strict` to use the strict read policy: reads through pointer, slice, or
 map arguments are then treated as impure (see
 [`docs/purity-spec/`](./docs/purity-spec/)).
 
-### Cross-package limitation
+### Cross-package resolution
 
-Purity is currently analyzed one package at a time. Calls into another package
-are classified only by the built-in allowlist/denylist; annotated functions in
-other packages are not propagated. Such calls are reported as `UNKNOWN` with
-`RExternalUnmodeled`, even when the callee is itself marked `//purity:pure`.
-This matches spec case F.26. Keep pure helpers in the analyzed package, or
-extend the built-in allowlist in `purity/external.go`, until cross-package
-verdicts are supported.
+Purity is analyzed one package at a time, but annotated functions publish
+their verdict as a `go/analysis` object fact. When a package makes a direct
+static call to an annotated function in a dependency, the analyzer imports
+that fact and reuses the core verdict (`PURE`, `IMPURE`, or `UNKNOWN`)
+instead of treating the call as unmodeled.
 
-Because each package is analyzed independently, the analyzer runs the core in
-open-world mode: calls through interface values or function parameters are
-`UNKNOWN` unless they have a static callee. A local implementation cannot
-prove that a caller outside the package will not supply an impure one.
+Facts are keyed by the declared function object and store the verdict, the
+read policy, the fact version, and whether an impure verdict is provisional.
+A fact produced under a different policy or version is not reused: the
+callee is reported as `UNKNOWN` (`RCallsUnknown`) rather than falling back
+to the coarse allowlist/denylist, so an annotated function is never silently
+reclassified. It is never reinterpreted as pure. Only annotated functions
+get facts, and a fact is the core analysis result rather than a promise that
+the declaration is correct.
 
-As a follow-up, purity verdicts will be exported and imported as
-`go/analysis` facts. This will let a package reuse the verdict of an annotated
-function in a dependency without rebuilding SSA for that dependency. It will
-cover direct static calls first; unresolved dynamic dispatch across package
-boundaries will remain `UNKNOWN`.
+Remaining limits:
+
+- Unannotated functions in other packages (including most of the standard
+  library) still use the built-in allowlist/denylist, and otherwise remain
+  `UNKNOWN` with `RExternalUnmodeled`.
+- Calls through interface values or function parameters stay `UNKNOWN` in
+  open-world mode. Facts only resolve direct static calls; they do not make
+  dynamic dispatch resolvable.
+- Whole-program analysis is not implemented.
+- Generic instances share their origin declaration's fact, because the SSA
+  object of an instance points at the origin. Type-parameter method calls are
+  still dynamic dispatch and remain `UNKNOWN`, so an origin fact is never more
+  permissive because of a particular instantiation.
 
 The `analyzer` package exposes the same check for use with other
 `go/analysis` drivers:

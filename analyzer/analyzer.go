@@ -46,7 +46,7 @@ func New() *analysis.Analyzer {
 		RunDespiteErrors: false,
 		Requires:         []*analysis.Analyzer{buildssa.Analyzer},
 		ResultType:       nil,
-		FactTypes:        nil,
+		FactTypes:        []analysis.Fact{new(PurityFact)},
 	}
 	a.Flags.Bool("strict", false, "use the strict read policy (reads through pointer, slice, or map arguments are impure)")
 	return a
@@ -57,6 +57,7 @@ var Analyzer = New()
 
 type target struct {
 	decl *ast.FuncDecl
+	obj  *types.Func
 	fn   *ssa.Function
 }
 
@@ -78,6 +79,7 @@ func run(pass *analysis.Pass) (any, error) {
 	if strictEnabled(pass.Analyzer) {
 		cfg.ReadPolicy = purity.ReadStrict
 	}
+	cfg.External = externalFactResolver(pass, cfg.ReadPolicy)
 	report, err := purity.New(cfg).Analyze(ssaPkg(pass).Pkg.Prog, funcs)
 	if err != nil {
 		return nil, err
@@ -88,6 +90,15 @@ func run(pass *analysis.Pass) (any, error) {
 		if res == nil {
 			return nil, fmt.Errorf("purity: no result for %s", t.decl.Name.Name)
 		}
+		// Export the core verdict for every annotated function, including
+		// impure and unknown results. Consumers use the fact as a propagated
+		// analysis result, not as proof that the declaration is correct.
+		pass.ExportObjectFact(t.obj, &PurityFact{
+			Verdict:     res.Verdict,
+			Policy:      cfg.ReadPolicy,
+			Version:     purityFactVersion,
+			Provisional: res.Provisional,
+		})
 		if res.Verdict == purity.Pure {
 			continue
 		}
@@ -121,7 +132,7 @@ func collectTargets(pass *analysis.Pass) ([]target, error) {
 			if fn == nil {
 				return nil, fmt.Errorf("purity: no SSA function for %s", fd.Name.Name)
 			}
-			targets = append(targets, target{decl: fd, fn: fn})
+			targets = append(targets, target{decl: fd, obj: obj, fn: fn})
 		}
 	}
 	return targets, nil

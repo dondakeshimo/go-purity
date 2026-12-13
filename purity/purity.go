@@ -55,6 +55,14 @@ const (
 	ReadStrict
 )
 
+// ExternalVerdict is the resolved verdict for a function without an SSA body.
+type ExternalVerdict struct {
+	Verdict Verdict
+	// Provisional reports that an Impure verdict may disappear once escape
+	// analysis proves the write target local.
+	Provisional bool //exhaustruct:optional
+}
+
 // Config configures an Analyzer. The zero value is a valid configuration
 // (ReadWeak, closed-world, default allowlist/denylist).
 type Config struct {
@@ -65,6 +73,12 @@ type Config struct {
 	// contain every possible implementation, such as when analyzing a single
 	// package with go/analysis. The zero value assumes a closed, whole program.
 	OpenWorld bool //exhaustruct:optional
+	// External resolves the verdict of a function that has no SSA body.
+	// It is consulted after the unsafe/reflect/cgo special cases and before
+	// the built-in allowlist/denylist. Returning ok=false falls through to
+	// the built-in classification. The callback is used by the go/analysis
+	// frontend to import cross-package facts; see analyzer.PurityFact.
+	External func(*ssa.Function) (ExternalVerdict, bool) //exhaustruct:optional
 }
 
 // ReasonCode identifies why a function was classified as Impure or Unknown.

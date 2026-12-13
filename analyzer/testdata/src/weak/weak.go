@@ -1,7 +1,7 @@
 package weak
 
 //purity:pure
-func Sum(s []int) int {
+func Sum(s []int) int { // want Sum:"pure 0 2"
 	sum := 0
 	for _, v := range s {
 		sum += v
