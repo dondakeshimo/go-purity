@@ -6,6 +6,30 @@ Go is not oriented toward functional programming (FP), but it is valuable to use
 Purity is one of the most important aspects of FP. It is easy to apply to Go projects partially, but it is hard to keep the style of pure functions consistent.
 `go-purity` helps developers (human and AI) sustain a pure style.
 
+> [!WARNING]
+> `go-purity` is pre-1.0 (`v0.x`). The CLI, the `//purity:pure` directive, the
+> `purity` / `analyzer` APIs, and the fact format may change in a breaking way
+> in any release, including patch releases. Breaking changes are called out in
+> [GitHub Releases](https://github.com/dondakeshimo/go-purity/releases); pin a
+> version if you need stability.
+
+## Install
+
+Requires Go 1.26.0 or newer (see [`go.mod`](./go.mod)).
+
+```sh
+go install github.com/dondakeshimo/go-purity@latest
+```
+
+This installs the `go-purity` binary into `$(go env GOBIN)` (or
+`$(go env GOPATH)/bin`). To run it without installing:
+
+```sh
+go run github.com/dondakeshimo/go-purity@latest ./...
+```
+
+`go-purity -V=full` reports the version the binary was built from.
+
 ## Status
 
 > Last updated: 2026-12-12
@@ -129,3 +153,49 @@ go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -fmt=text ./...
 
 CI runs on every push to `main` and on every pull request via
 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
+
+### Releasing
+
+Releases are cut from `main` only. There is no `CHANGELOG.md`: GitHub Releases
+are the single source of release notes.
+
+1. Merge everything to be shipped into `main` and confirm CI is green.
+2. Pick the next version. Tags are `vX.Y.Z` (SemVer, no build metadata):
+   - `patch` (`v0.0.2`) — bug fixes, documentation, internal changes
+   - `minor` (`v0.1.0`) — features. Before `v1.0.0`, breaking changes bump the
+     minor version; while the project is still at `v0.0.x`, anything may change
+   - `major` (`v1.0.0`) — breaking changes once the API is declared stable
+     (after `v1.0.0`)
+
+   Bumping `purityFactVersion` changes the fact payload, so treat it as a
+   breaking change and describe the effect in the release notes.
+3. Create an annotated tag on `main` and push it:
+
+   ```sh
+   git switch main && git pull
+   git tag -a v0.0.1 -m "go-purity v0.0.1"
+   git push origin v0.0.1
+   ```
+
+4. Create the GitHub Release as a draft, review it, then publish (published
+   releases are immutable):
+
+   ```sh
+   gh release create v0.0.1 --draft --verify-tag --title "v0.0.1" \
+     --notes-file release-notes.md
+   gh release view v0.0.1
+   gh release edit v0.0.1 --draft=false
+   ```
+
+   `--generate-notes` only lists squash-merged PRs, so write the summary by
+   hand when a release includes commits that did not come through a PR.
+
+5. Verify that the published module resolves from the proxy:
+
+   ```sh
+   GOPROXY=https://proxy.golang.org go list -m github.com/dondakeshimo/go-purity@v0.0.1
+   ```
+
+Tags and releases are immutable: never move or re-create a published version.
+If a release is wrong, ship the next patch version instead. AI agents should
+follow [`.agents/skills/release/SKILL.md`](./.agents/skills/release/SKILL.md).
