@@ -117,7 +117,11 @@ go list -m github.com/dondakeshimo/go-purity@latest   # must resolve to vX.Y.Z
 
 bin="$(mktemp -d)"
 GOBIN="$bin" go install github.com/dondakeshimo/go-purity@vX.Y.Z
-"$bin/go-purity" -V=full                            # output must contain vX.Y.Z
+
+# must print vX.Y.Z
+go version -m "$bin/go-purity" |
+  awk '$1 == "mod" && $2 == "github.com/dondakeshimo/go-purity" { print $3 }'
+
 rm -rf "$bin"
 ```
 
