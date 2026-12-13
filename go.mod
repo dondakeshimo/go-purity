@@ -1,6 +1,6 @@
 module github.com/dondakeshimo/go-purity
 
-go 1.27.2
+go 1.26.0
 
 require golang.org/x/tools v0.52.0
 
