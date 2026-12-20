@@ -11,7 +11,7 @@ import (
 // purityFactVersion is the version of the PurityFact payload. Bump it whenever
 // the meaning of a fact changes so that stale facts from a previous analyzer
 // version are not reused.
-const purityFactVersion = 2
+const purityFactVersion = 3
 
 // PurityFact records the core verdict for an annotated function so that it can
 // be reused by packages that import it.
@@ -25,6 +25,10 @@ type PurityFact struct {
 	Policy      purity.ReadPolicy
 	Version     int
 	Provisional bool //exhaustruct:optional
+	// ConditionalParams lists the SSA parameter indices whose purity the
+	// function assumes. An importer must check each call's arguments against
+	// these conditions rather than treating the fact as unconditionally pure.
+	ConditionalParams []int //exhaustruct:optional
 }
 
 // AFact marks PurityFact as a go/analysis fact.
@@ -62,6 +66,10 @@ func externalFactResolver(pass *analysis.Pass, policy purity.ReadPolicy) func(*s
 			// conservative rather than consulting the coarse allowlist/denylist.
 			return purity.ExternalVerdict{Verdict: purity.Unknown}, true
 		}
-		return purity.ExternalVerdict{Verdict: fact.Verdict, Provisional: fact.Provisional}, true
+		return purity.ExternalVerdict{
+			Verdict:           fact.Verdict,
+			Provisional:       fact.Provisional,
+			ConditionalParams: fact.ConditionalParams,
+		}, true
 	}
 }

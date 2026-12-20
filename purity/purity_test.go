@@ -1,6 +1,7 @@
 package purity
 
 import (
+	"go/types"
 	"testing"
 
 	"github.com/dondakeshimo/go-purity/internal/testutil"
@@ -606,4 +607,189 @@ func TestExternalVerdictInvalid(t *testing.T) {
 	if len(reasons) != 1 || reasons[0].Code != RCallsUnknown {
 		t.Fatalf("reasons = %s, want exactly RCallsUnknown", formatReasons(&Result{Reasons: reasons}))
 	}
+}
+
+// checkCfg is check with a custom Analyzer configuration.
+func checkCfg(t *testing.T, src, target string, cfg Config, want Verdict, wantCodes ...ReasonCode) *Result {
+	t.Helper()
+	prog, fns := testutil.Build(t, src, target)
+	rep, err := New(cfg).Analyze(prog, fns)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	res := rep.Results[fns[0]]
+	if res == nil {
+		t.Fatalf("no result for %q", target)
+	}
+	if res.Verdict != want {
+		t.Fatalf("verdict = %v, want %v\nreasons: %s", res.Verdict, want, formatReasons(res))
+	}
+	for _, code := range wantCodes {
+		if !hasCode(res, code) {
+			t.Errorf("missing reason %v in:\n%s", code, formatReasons(res))
+		}
+	}
+	return res
+}
+
+func conditionalCfg(fnNames ...string) Config {
+	want := map[string]bool{}
+	for _, name := range fnNames {
+		want[name] = true
+	}
+	return Config{ConditionalParams: func(fn *ssa.Function) []int {
+		if want[fn.Name()] {
+			return []int{1}
+		}
+		return nil
+	}}
+}
+
+// --- Group 13: conditional purity of function parameters ---
+
+const applySrc = `package test
+func Apply(xs []int, f func(int) int) []int {
+	out := make([]int, len(xs))
+	for i, x := range xs {
+		out[i] = f(x)
+	}
+	return out
+}
+`
+
+func TestConditionalParamAssumption(t *testing.T) {
+	res := checkCfg(t, applySrc, "Apply", conditionalCfg("Apply"), Pure)
+	if len(res.Reasons) != 0 {
+		t.Fatalf("unexpected reasons: %s", formatReasons(res))
+	}
+}
+
+func TestConditionalCallSites(t *testing.T) {
+	t.Run("pure named function", func(t *testing.T) {
+		src := applySrc + `
+func double(x int) int { return x * 2 }
+func caller(xs []int) []int { return Apply(xs, double) }`
+		checkCfg(t, src, "caller", conditionalCfg("Apply"), Pure)
+	})
+
+	t.Run("impure named function", func(t *testing.T) {
+		src := `package test
+import "fmt"
+func Apply(xs []int, f func(int) int) []int {
+	out := make([]int, len(xs))
+	for i, x := range xs {
+		out[i] = f(x)
+	}
+	return out
+}
+func noisy(x int) int { fmt.Println(x); return x }
+func caller(xs []int) []int { return Apply(xs, noisy) }`
+		checkCfg(t, src, "caller", conditionalCfg("Apply"), Impure, RCallsImpure)
+	})
+
+	t.Run("pure closure", func(t *testing.T) {
+		src := applySrc + `
+func caller(xs []int) []int {
+	k := 2
+	return Apply(xs, func(x int) int { return x * k })
+}`
+		checkCfg(t, src, "caller", conditionalCfg("Apply"), Pure)
+	})
+
+	t.Run("closure captures slice", func(t *testing.T) {
+		src := applySrc + `
+func caller(xs, ys []int) []int {
+	return Apply(xs, func(x int) int { return x + len(ys) })
+}`
+		checkCfg(t, src, "caller", conditionalCfg("Apply"), Unknown, RIndirectCall)
+	})
+
+	t.Run("closure captures reassigned local", func(t *testing.T) {
+		src := applySrc + `
+func caller(xs []int) []int {
+	k := 2
+	f := func(x int) int { return x * k }
+	k = 3
+	return Apply(xs, f)
+}`
+		checkCfg(t, src, "caller", conditionalCfg("Apply"), Unknown, RIndirectCall)
+	})
+
+	t.Run("impure closure body", func(t *testing.T) {
+		src := `package test
+import "fmt"
+func Apply(xs []int, f func(int) int) []int {
+	out := make([]int, len(xs))
+	for i, x := range xs {
+		out[i] = f(x)
+	}
+	return out
+}
+func caller(xs []int) []int {
+	return Apply(xs, func(x int) int { fmt.Println(x); return x })
+}`
+		checkCfg(t, src, "caller", conditionalCfg("Apply"), Impure, RCallsImpure)
+	})
+
+	t.Run("unconstrained parameter", func(t *testing.T) {
+		src := applySrc + `
+func caller(xs []int, f func(int) int) []int { return Apply(xs, f) }`
+		checkCfg(t, src, "caller", conditionalCfg("Apply"), Unknown, RIndirectCall)
+	})
+}
+
+func TestConditionalForwarding(t *testing.T) {
+	src := applySrc + `
+func Forward(xs []int, f func(int) int) []int { return Apply(xs, f) }`
+	checkCfg(t, src, "Forward", conditionalCfg("Apply", "Forward"), Pure)
+	checkCfg(t, src, "Forward", conditionalCfg("Apply"), Unknown, RIndirectCall)
+}
+
+// --- Group 14: sealed interfaces ---
+
+func TestSealedInterfaceUnexportedMethod(t *testing.T) {
+	pureSrc := `package test
+type I interface{ m() int }
+type T struct{}
+func (T) m() int { return 1 }
+func f(i I) int { return i.m() }`
+	cfg := Config{OpenWorld: true}
+	checkCfg(t, pureSrc, "f", cfg, Pure)
+
+	impureSrc := `package test
+import "fmt"
+type I interface{ m() int }
+type T struct{}
+func (T) m() int { fmt.Println("x"); return 1 }
+func f(i I) int { return i.m() }`
+	checkCfg(t, impureSrc, "f", cfg, Impure, RCallsImpure)
+
+	noImplSrc := `package test
+type I interface{ m() int }
+func f(i I) int { return i.m() }`
+	checkCfg(t, noImplSrc, "f", cfg, Unknown, RIndirectCall)
+}
+
+func TestSealedInterfaceOptIn(t *testing.T) {
+	src := `package test
+type I interface{ M() int }
+type T struct{}
+func (T) M() int { return 1 }
+func f(i I) int { return i.M() }`
+	sealed := Config{
+		OpenWorld: true,
+		SealedInterfaces: func(tn *types.TypeName) bool {
+			return tn.Name() == "I"
+		},
+	}
+	checkCfg(t, src, "f", sealed, Pure)
+	checkCfg(t, src, "f", Config{OpenWorld: true}, Unknown, RIndirectCall)
+
+	impureSrc := `package test
+import "fmt"
+type I interface{ M() int }
+type T struct{}
+func (T) M() int { fmt.Println("x"); return 1 }
+func f(i I) int { return i.M() }`
+	checkCfg(t, impureSrc, "f", sealed, Impure, RCallsImpure)
 }

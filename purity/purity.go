@@ -11,6 +11,7 @@ package purity
 
 import (
 	"go/token"
+	"go/types"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -61,6 +62,11 @@ type ExternalVerdict struct {
 	// Provisional reports that an Impure verdict may disappear once escape
 	// analysis proves the write target local.
 	Provisional bool //exhaustruct:optional
+	// ConditionalParams lists parameter indices assumed pure when the verdict
+	// is Pure. Callers must discharge each condition with a provably pure
+	// function argument. Indices refer to SSA Function.Params (including a
+	// method receiver when present).
+	ConditionalParams []int //exhaustruct:optional
 }
 
 // Config configures an Analyzer. The zero value is a valid configuration
@@ -79,6 +85,17 @@ type Config struct {
 	// the built-in classification. The callback is used by the go/analysis
 	// frontend to import cross-package facts; see analyzer.PurityFact.
 	External func(*ssa.Function) (ExternalVerdict, bool) //exhaustruct:optional
+	// ConditionalParams returns parameter indices that a function may assume
+	// are pure while analyzing its own body. A call through such parameter is
+	// treated as pure; callers of the function must supply a provably pure
+	// function argument for each index. Indices refer to SSA Function.Params
+	// (including a method receiver when present).
+	ConditionalParams func(*ssa.Function) []int //exhaustruct:optional
+	// SealedInterfaces reports whether the named interface has opted in as
+	// sealed (for example via the analyzer's //purity:sealed directive). A
+	// sealed interface's dynamic calls are resolved from the call graph even
+	// in OpenWorld mode.
+	SealedInterfaces func(*types.TypeName) bool //exhaustruct:optional
 }
 
 // ReasonCode identifies why a function was classified as Impure or Unknown.
@@ -237,6 +254,21 @@ func New(cfg Config) *Analyzer {
 	return a
 }
 
+// conditionalParams returns the conditional parameter indices configured for
+// fn, resolving through a generic instantiation's origin declaration.
+func (a *Analyzer) conditionalParams(fn *ssa.Function) []int {
+	if a.cfg.ConditionalParams == nil || fn == nil {
+		return nil
+	}
+	if idx := a.cfg.ConditionalParams(fn); len(idx) > 0 {
+		return idx
+	}
+	if origin := fn.Origin(); origin != nil && origin != fn {
+		return a.cfg.ConditionalParams(origin)
+	}
+	return nil
+}
+
 // Analyze computes purity verdicts for targets and the functions reachable
 // from them.
 //
@@ -290,6 +322,9 @@ func (a *Analyzer) Analyze(prog *ssa.Program, targets []*ssa.Function) (*Report,
 					v = maxVerdict(v, verdicts[callee])
 				}
 			}
+			for _, req := range info.requirements {
+				v = maxVerdict(v, verdicts[req.fn])
+			}
 			if v != verdicts[fn] {
 				verdicts[fn] = v
 				changed = true
@@ -313,7 +348,7 @@ func (a *Analyzer) Analyze(prog *ssa.Program, targets []*ssa.Function) (*Report,
 			continue
 		}
 		// External target (no SSA body).
-		v, rs := a.classifyExternal(t)
+		v, rs, _ := a.classifyExternal(t)
 		report.Results[t] = &Result{Func: t, Verdict: v, Reasons: rs}
 	}
 	return report, nil
@@ -343,6 +378,22 @@ func (a *Analyzer) resultFor(fn *ssa.Function, info *funcInfo, verdicts map[*ssa
 				Pos:    cs.pos,
 			})
 		}
+	}
+	for _, req := range info.requirements {
+		cv := verdicts[req.fn]
+		if cv == Pure {
+			continue
+		}
+		code := RCallsImpure
+		if cv == Unknown {
+			code = RIndirectCall
+		}
+		reasons = append(reasons, Reason{
+			Code:   code,
+			Callee: req.fn,
+			Detail: req.detail,
+			Pos:    req.pos,
+		})
 	}
 
 	provisional := false

@@ -34,7 +34,7 @@ module version.)
 
 ## Status
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-20
 
 | Component | Status |
 |---|---|
@@ -42,7 +42,9 @@ module version.)
 | Purity spec (`docs/purity-spec/`) | ✅ Documented |
 | `go/analysis` analyzer (`analyzer` package) | ✅ Implemented |
 | CLI (via `singlechecker`) | ✅ Implemented |
-| Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls |
+| Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls and conditional parameters |
+| Conditional purity (`//purity:pure if=f`) | ✅ Implemented |
+| Sealed interface resolution (`//purity:sealed` / unexported method) | ✅ Implemented |
 | Escape analysis (phase 2) | 🔜 Roadmap |
 
 ### Core library
@@ -85,6 +87,44 @@ Pass `-strict` to use the strict read policy: reads through pointer, slice, or
 map arguments are then treated as impure (see
 [`docs/purity-spec/`](./docs/purity-spec/)).
 
+### Conditional purity and sealed interfaces
+
+A function can assume that some function-typed parameters are pure with
+`//purity:pure if=f` (multiple parameters: `if=f,g`). Calls through those
+parameters are treated as pure by the check, and every call site must pass a
+provably pure function: a pure named function, a pure closure that captures no
+mutable state, or a parameter that the caller itself assumes pure under the
+same condition. The condition is part of the exported fact, so imported call
+sites are checked too.
+
+```go
+//purity:pure if=f
+func ApplyAll(xs []int, f func(int) int) []int {
+    out := make([]int, len(xs))
+    for i, x := range xs {
+        out[i] = f(x)
+    }
+    return out
+}
+```
+
+Dynamic interface calls are resolved when all implementations can be
+enumerated and are provably pure. An interface is sealed when it has an
+unexported method (enforced by Go), or when it opts in with
+`//purity:sealed` on the interface declaration. The opt-in is a contract that
+all implementations live in the annotated package: the analyzer verifies the
+implementations it can see, but cannot detect implementations in other
+packages. Prefer an unexported marker method when sealing must be enforced by
+the language.
+
+```go
+//purity:sealed
+type Shape interface{ Area() int }
+```
+
+Calls through unsealed interfaces and unconstrained function parameters remain
+`UNKNOWN` in open-world mode.
+
 ### Cross-package resolution
 
 Purity is analyzed one package at a time, but annotated functions publish
@@ -107,9 +147,10 @@ Remaining limits:
 - Unannotated functions in other packages (including most of the standard
   library) still use the built-in allowlist/denylist, and otherwise remain
   `UNKNOWN` with `RExternalUnmodeled`.
-- Calls through interface values or function parameters stay `UNKNOWN` in
-  open-world mode. Facts only resolve direct static calls; they do not make
-  dynamic dispatch resolvable.
+- Unsealed interface values and unconstrained function parameters stay
+  `UNKNOWN` in open-world mode. Facts resolve direct static calls, conditional
+  parameter arguments, and sealed-interface implementations in the analyzed
+  package; they do not make arbitrary dynamic dispatch resolvable.
 - Whole-program analysis is not implemented.
 - Generic instances share their origin declaration's fact, because the SSA
   object of an instance points at the origin. Type-parameter method calls are

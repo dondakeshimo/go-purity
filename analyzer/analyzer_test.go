@@ -5,6 +5,7 @@ import (
 	"encoding/gob"
 	"go/types"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/dondakeshimo/go-purity/internal/testutil"
@@ -15,6 +16,10 @@ import (
 
 func TestAnalyzer(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), Analyzer, "a")
+}
+
+func TestAnalyzerIndirect(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), New(), "indirect")
 }
 
 func TestAnalyzerWeak(t *testing.T) {
@@ -39,7 +44,7 @@ func TestAnalyzerFacts(t *testing.T) {
 }
 
 func TestPurityFactGob(t *testing.T) {
-	want := &PurityFact{Verdict: purity.Impure, Policy: purity.ReadStrict, Version: purityFactVersion, Provisional: true}
+	want := &PurityFact{Verdict: purity.Impure, Policy: purity.ReadStrict, Version: purityFactVersion, Provisional: true, ConditionalParams: []int{1, 2}}
 	var buf bytes.Buffer
 	if err := gob.NewEncoder(&buf).Encode(want); err != nil {
 		t.Fatalf("encode fact: %v", err)
@@ -48,7 +53,7 @@ func TestPurityFactGob(t *testing.T) {
 	if err := gob.NewDecoder(&buf).Decode(&got); err != nil {
 		t.Fatalf("decode fact: %v", err)
 	}
-	if got != *want {
+	if !reflect.DeepEqual(got, *want) {
 		t.Fatalf("decoded fact = %+v, want %+v", got, *want)
 	}
 }

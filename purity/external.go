@@ -24,8 +24,9 @@ func fullName(fn *ssa.Function) string {
 }
 
 // classifyExternal classifies a function with no SSA body (external package
-// function, builtin-free declaration, etc.).
-func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
+// function, builtin-free declaration, etc.). It also returns conditional
+// parameter indices carried by a pure external verdict.
+func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason, []int) {
 	pkgPath := ""
 	if fn.Pkg != nil && fn.Pkg.Pkg != nil {
 		pkgPath = fn.Pkg.Pkg.Path()
@@ -33,11 +34,11 @@ func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
 
 	switch pkgPath {
 	case "unsafe":
-		return Impure, []Reason{{Code: RUnsafe, Detail: fullName(fn), Callee: fn}}
+		return Impure, []Reason{{Code: RUnsafe, Detail: fullName(fn), Callee: fn}}, nil
 	case "reflect":
-		return Impure, []Reason{{Code: RReflect, Detail: fullName(fn), Callee: fn}}
+		return Impure, []Reason{{Code: RReflect, Detail: fullName(fn), Callee: fn}}, nil
 	case "C":
-		return Impure, []Reason{{Code: RCgo, Detail: fullName(fn), Callee: fn}}
+		return Impure, []Reason{{Code: RCgo, Detail: fullName(fn), Callee: fn}}, nil
 	}
 
 	// A caller-supplied resolver (for example, go/analysis object facts) is
@@ -45,24 +46,28 @@ func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
 	// analyzer knows nothing else about. It therefore takes precedence.
 	if a.cfg.External != nil {
 		if v, ok := a.cfg.External(fn); ok {
-			return externalVerdict(fn, v)
+			verdict, reasons := externalVerdict(fn, v)
+			if verdict == Pure {
+				return verdict, reasons, v.ConditionalParams
+			}
+			return verdict, reasons, nil
 		}
 	}
 
 	name := fullName(fn)
 	if _, ok := a.allowExact[name]; ok {
-		return Pure, nil
+		return Pure, nil, nil
 	}
 	if _, ok := a.denyExact[name]; ok {
-		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn}}
+		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn}}, nil
 	}
 	if _, ok := a.allowPkg[pkgPath]; ok {
-		return Pure, nil
+		return Pure, nil, nil
 	}
 	if _, ok := a.denyPkg[pkgPath]; ok {
-		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn}}
+		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn}}, nil
 	}
-	return Unknown, []Reason{{Code: RExternalUnmodeled, Detail: name, Callee: fn}}
+	return Unknown, []Reason{{Code: RExternalUnmodeled, Detail: name, Callee: fn}}, nil
 }
 
 // externalVerdict converts a resolved external verdict into a Verdict and
