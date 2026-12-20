@@ -43,6 +43,7 @@ module version.)
 | `go/analysis` analyzer (`analyzer` package) | ✅ Implemented |
 | CLI (via `singlechecker`) | ✅ Implemented |
 | Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls |
+| User allowlist/denylist (`-config`, `-allow`, `-deny`) | ✅ Implemented |
 | Escape analysis (phase 2) | 🔜 Roadmap |
 
 ### Core library
@@ -85,6 +86,52 @@ Pass `-strict` to use the strict read policy: reads through pointer, slice, or
 map arguments are then treated as impure (see
 [`docs/purity-spec/`](./docs/purity-spec/)).
 
+### User allowlist and denylist
+
+Unannotated functions outside the analyzed package (third-party modules, or
+packages in your own module that are not yet annotated) normally remain
+`UNKNOWN` (`RExternalUnmodeled`). You can extend the allowlist and denylist
+without changing go-purity, using function, method, or package entries:
+
+```sh
+go run github.com/dondakeshimo/go-purity@latest \
+  -allow example.com/repro/dep \
+  -allow 'example.com/other/pkg.Func' \
+  -allow '(example.com/other/pkg.T).Method' \
+  -deny example.com/other/pkg.Unsafe \
+  ./...
+```
+
+The same entries can be kept in a config file with `-config purity.yaml`:
+
+```yaml
+allow:
+  - example.com/repro/dep            # whole package
+  - example.com/other/pkg.Func       # function
+  - (example.com/other/pkg.T).Method # method
+deny:
+  - example.com/other/pkg.Unsafe
+```
+
+The config file accepts the `allow` / `deny` YAML schema shown above (block or
+inline lists, comments, and quoted strings) as well as JSON. Unknown keys and
+malformed entries fail the run. `-allow` and `-deny` are repeatable and are
+merged with the config file.
+
+Precedence stays soundness-oriented: `unsafe`/`reflect`/cgo rules and
+cross-package facts come first, so an annotated function's fact is never
+overridden by user configuration. User entries then take precedence over the
+built-in allowlist/denylist, in the order exact allow, exact deny, package
+allow, package deny. User-denied diagnostics are marked `[user]` so a
+trusted-but-unchecked assumption is visible. Pure user-allowlisted calls
+produce no diagnostic. In the `purity` package API, use `Config.Allow` and
+`Config.Deny`; in a `purity.Result`, `Reason.UserConfig` records that a reason
+came from user configuration. Method entries may include or omit the pointer
+marker (`(*pkg.T).M` and `(pkg.T).M` are equivalent for matching a declared
+method). See
+[`docs/purity-spec/allowlist.md`](./docs/purity-spec/allowlist.md) for the
+exact lookup order.
+
 ### Cross-package resolution
 
 Purity is analyzed one package at a time, but annotated functions publish
@@ -105,8 +152,8 @@ the declaration is correct.
 Remaining limits:
 
 - Unannotated functions in other packages (including most of the standard
-  library) still use the built-in allowlist/denylist, and otherwise remain
-  `UNKNOWN` with `RExternalUnmodeled`.
+  library) use the built-in allowlist/denylist (extended by user
+  configuration), and otherwise remain `UNKNOWN` with `RExternalUnmodeled`.
 - Calls through interface values or function parameters stay `UNKNOWN` in
   open-world mode. Facts only resolve direct static calls; they do not make
   dynamic dispatch resolvable.

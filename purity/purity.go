@@ -75,10 +75,21 @@ type Config struct {
 	OpenWorld bool //exhaustruct:optional
 	// External resolves the verdict of a function that has no SSA body.
 	// It is consulted after the unsafe/reflect/cgo special cases and before
-	// the built-in allowlist/denylist. Returning ok=false falls through to
-	// the built-in classification. The callback is used by the go/analysis
-	// frontend to import cross-package facts; see analyzer.PurityFact.
+	// the allowlist/denylist. Returning ok=false falls through to the
+	// allowlist/denylist classification. The callback is used by the
+	// go/analysis frontend to import cross-package facts; see
+	// analyzer.PurityFact.
 	External func(*ssa.Function) (ExternalVerdict, bool) //exhaustruct:optional
+	// Allow extends the allowlist with package import paths, fully qualified
+	// function names (pkg.Func), or method names ((pkg.T).Method or
+	// (*pkg.T).Method). User entries take precedence over the built-in
+	// allowlist/denylist but not over External facts.
+	Allow []string //exhaustruct:optional
+	// Deny extends the denylist with the same entry syntax as Allow. User
+	// entries take precedence over the built-in allowlist/denylist but not
+	// over External facts. If an entry appears in both Allow and Deny, the
+	// allowlist is consulted first.
+	Deny []string //exhaustruct:optional
 }
 
 // ReasonCode identifies why a function was classified as Impure or Unknown.
@@ -191,6 +202,9 @@ type Reason struct {
 	// Provisional reports that the impurity may disappear once a precise
 	// escape analysis is implemented (e.g. writes to a local allocation).
 	Provisional bool //exhaustruct:optional
+	// UserConfig reports that this reason came from user-supplied
+	// allowlist/denylist configuration rather than the built-in table.
+	UserConfig bool //exhaustruct:optional
 }
 
 // Result is the purity verdict for a single function.
@@ -215,25 +229,35 @@ type Report struct {
 
 // Analyzer performs the purity analysis.
 type Analyzer struct {
-	cfg        Config
-	allowExact map[string]struct{}
-	allowPkg   map[string]struct{}
-	denyExact  map[string]struct{}
-	denyPkg    map[string]struct{}
+	cfg            Config
+	allowExact     map[string]struct{}
+	allowPkg       map[string]struct{}
+	denyExact      map[string]struct{}
+	denyPkg        map[string]struct{}
+	userAllowExact map[string]struct{}
+	userAllowPkg   map[string]struct{}
+	userDenyExact  map[string]struct{}
+	userDenyPkg    map[string]struct{}
 }
 
 // New returns an Analyzer with the given configuration and the built-in
 // allowlist/denylist.
 func New(cfg Config) *Analyzer {
 	a := &Analyzer{
-		cfg:        cfg,
-		allowExact: map[string]struct{}{},
-		allowPkg:   map[string]struct{}{},
-		denyExact:  map[string]struct{}{},
-		denyPkg:    map[string]struct{}{},
+		cfg:            cfg,
+		allowExact:     map[string]struct{}{},
+		allowPkg:       map[string]struct{}{},
+		denyExact:      map[string]struct{}{},
+		denyPkg:        map[string]struct{}{},
+		userAllowExact: map[string]struct{}{},
+		userAllowPkg:   map[string]struct{}{},
+		userDenyExact:  map[string]struct{}{},
+		userDenyPkg:    map[string]struct{}{},
 	}
 	initAllowlist(a)
 	initDenylist(a)
+	addUserEntries(a.userAllowExact, a.userAllowPkg, cfg.Allow)
+	addUserEntries(a.userDenyExact, a.userDenyPkg, cfg.Deny)
 	return a
 }
 
