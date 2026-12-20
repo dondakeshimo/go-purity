@@ -7,9 +7,10 @@ Purity is one of the most important aspects of FP. It is easy to apply to Go pro
 `go-purity` helps developers (human and AI) sustain a pure style.
 
 > [!WARNING]
-> `go-purity` is pre-1.0 (`v0.x`). The CLI, the `//purity:pure` directive, the
-> `purity` / `analyzer` APIs, and the fact format may change in a breaking way
-> in any release, including patch releases. Breaking changes are called out in
+> `go-purity` is pre-1.0 (`v0.x`). The CLI, the `//purity:pure` /
+> `//purity:impure` directives, the `purity` / `analyzer` APIs, and the fact
+> format may change in a breaking way in any release, including patch releases.
+> Breaking changes are called out in
 > [GitHub Releases](https://github.com/dondakeshimo/go-purity/releases); pin a
 > version if you need stability.
 
@@ -41,6 +42,7 @@ module version.)
 | Core purity analysis (`purity` package) | ✅ Implemented (tests passing) |
 | Purity spec (`docs/purity-spec/`) | ✅ Documented |
 | `go/analysis` analyzer (`analyzer` package) | ✅ Implemented |
+| Package-level and per-function purity directives | ✅ Implemented |
 | CLI (via `singlechecker`) | ✅ Implemented |
 | Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls |
 | Escape analysis (phase 2) | 🔜 Roadmap |
@@ -75,6 +77,33 @@ func AwesomePureFunc(i1 int) int {
 }
 ```
 
+For a package whose design goal is "everything in here is pure", place the
+directive in the package doc comment instead:
+
+```go
+// Package calc ...
+//
+//purity:pure
+package calc
+```
+
+Every function and method declared in the package's non-test files is then
+treated as if it had `//purity:pure` (`init` functions and `_test.go` files are
+excluded). A function that is intentionally impure can opt out with
+`//purity:impure` in its doc comment, preferably with a reason in an adjacent
+comment or as directive arguments:
+
+```go
+// WriteAuditLog persists an audit entry; I/O is intentional.
+//
+//purity:impure
+func WriteAuditLog(entry Entry) error { ... }
+```
+
+The exception is explicit and greppable, and the opted-out function publishes
+no fact. Placing both directives on the same function, or using
+`//purity:impure` in a package doc comment, is reported as an analyzer error.
+
 Run the analyzer from the module root:
 
 ```sh
@@ -87,20 +116,22 @@ map arguments are then treated as impure (see
 
 ### Cross-package resolution
 
-Purity is analyzed one package at a time, but annotated functions publish
-their verdict as a `go/analysis` object fact. When a package makes a direct
-static call to an annotated function in a dependency, the analyzer imports
-that fact and reuses the core verdict (`PURE`, `IMPURE`, or `UNKNOWN`)
-instead of treating the call as unmodeled.
+Purity is analyzed one package at a time, but functions in the scope of a
+`//purity:pure` directive (per-function or package-level) publish their verdict
+as a `go/analysis` object fact. When a package makes a direct static call to
+such a function in a dependency, the analyzer imports that fact and reuses the
+core verdict (`PURE`, `IMPURE`, or `UNKNOWN`) instead of treating the call as
+unmodeled.
 
 Facts are keyed by the declared function object and store the verdict, the
 read policy, the fact version, and whether an impure verdict is provisional.
 A fact produced under a different policy or version is not reused: the
 callee is reported as `UNKNOWN` (`RCallsUnknown`) rather than falling back
 to the coarse allowlist/denylist, so an annotated function is never silently
-reclassified. It is never reinterpreted as pure. Only annotated functions
-get facts, and a fact is the core analysis result rather than a promise that
-the declaration is correct.
+reclassified. It is never reinterpreted as pure. Only functions covered by a
+directive get facts (functions opted out with `//purity:impure` publish none),
+and a fact is the core analysis result rather than a promise that the
+declaration is correct.
 
 Remaining limits:
 

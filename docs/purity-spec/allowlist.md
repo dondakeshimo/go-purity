@@ -1,6 +1,6 @@
 # 標準ライブラリ／ビルトイン純粋性 DB
 
-未 annotated の外部関数（SSA 本体を持たない関数）の純粋性は、allowlist（既知純粋）と denylist（非決定・I/O・並行・書込）で判定する。どちらにも無い関数は `UNKNOWN`（→ fail）。annotated 関数については、`go/analysis` の Fact が存在する場合に allowlist/denylist より優先される（[README.md](./README.md#パッケージ間解決facts)）。
+未 annotated の外部関数（SSA 本体を持たない関数）の純粋性は、allowlist（既知純粋）と denylist（非決定・I/O・並行・書込）で判定する。どちらにも無い関数は `UNKNOWN`（→ fail）。ディレクティブ対象関数（関数単位またはパッケージ単位の `//purity:pure`）については、`go/analysis` の Fact が存在する場合に allowlist/denylist より優先される（[README.md](./README.md#パッケージ間解決facts)）。
 
 > 本リストは**初期値**であり、今後拡充する。`purity/external.go` の `initAllowlist`/`initDenylist` が実体。
 
@@ -16,7 +16,7 @@
 8. denylist（パッケージ単位）→ `IMPURE`
 9. それ以外 → `UNKNOWN`（`RExternalUnmodeled`）
 
-外部 verdict 解決フックは allowlist/denylist より優先する。annotated 関数の Fact はパッケージ単位の粗いリストより精密であり、`IMPURE` の Fact を allowlist で `PURE` に上書きすると unsound になるため。フックが `ok=false` を返した場合のみ allowlist/denylist にフォールバックする。Fact が存在するが version/policy が不一致の場合は、フックが `ok=true` で `UNKNOWN` を返し、allowlist/denylist にはフォールバックしない。
+外部 verdict 解決フックは allowlist/denylist より優先する。ディレクティブ対象関数の Fact はパッケージ単位の粗いリストより精密であり、`IMPURE` の Fact を allowlist で `PURE` に上書きすると unsound になるため。フックが `ok=false` を返した場合のみ allowlist/denylist にフォールバックする。Fact が存在するが version/policy が不一致の場合は、フックが `ok=true` で `UNKNOWN` を返し、allowlist/denylist にはフォールバックしない。
 
 ## ビルトイン
 
