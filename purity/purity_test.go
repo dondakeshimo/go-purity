@@ -468,6 +468,22 @@ func f() []int { s := []int{1}; s[0] = 2; return s }`},
 func f() []int { s := []int{}; s = append(s, 1); return s }`},
 		{"TC-A04 local map update", `package test
 func f() map[string]int { m := map[string]int{}; m["a"] = 1; return m }`},
+		{"TC-A05 local append in loop", `package test
+func f(xs []int) []int {
+	out := make([]int, 0, len(xs))
+	for _, x := range xs {
+		out = append(out, x*2)
+	}
+	return out
+}`},
+		{"TC-A06 cyclic phi swap", `package test
+func f(xs, ys []int, n int) int {
+	a, b := xs, ys
+	for i := 0; i < n; i++ {
+		a, b = b, a
+	}
+	return a[0]
+}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
