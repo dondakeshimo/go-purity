@@ -3,9 +3,13 @@ package analyzer
 import (
 	"bytes"
 	"encoding/gob"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"go/types"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/dondakeshimo/go-purity/internal/testutil"
@@ -41,6 +45,58 @@ func TestAnalyzerFacts(t *testing.T) {
 	// as gosec that load each directory directly.
 	dir := filepath.Join(analysistest.TestData(), "facts")
 	analysistest.Run(t, dir, New(), "./factlib", "./factapp")
+}
+
+func TestParsePureDirective(t *testing.T) {
+	parseDoc := func(t *testing.T, src string) *ast.CommentGroup {
+		t.Helper()
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "test.go", "package test\n\n"+src+"\nfunc f() {}\n", parser.ParseComments)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		return file.Decls[0].(*ast.FuncDecl).Doc
+	}
+	cases := []struct {
+		name       string
+		src        string
+		wantMarked bool
+		wantCond   []string
+		wantErr    string
+	}{
+		{name: "plain", src: "//purity:pure", wantMarked: true},
+		{name: "single condition", src: "//purity:pure if=f", wantMarked: true, wantCond: []string{"f"}},
+		{name: "multiple conditions", src: "//purity:pure if=f,g", wantMarked: true, wantCond: []string{"f", "g"}},
+		{name: "not a purity directive", src: "//purity:sealed", wantMarked: false},
+		{name: "unsupported argument", src: "//purity:pure allow=panic", wantErr: "unsupported"},
+		{name: "malformed argument", src: "//purity:pure because", wantErr: "unsupported"},
+		{name: "empty parameter", src: "//purity:pure if=f,", wantErr: "empty parameter"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cond, marked, err := parsePureDirective(parseDoc(t, tc.src))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("parsePureDirective() error = %v, want containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parsePureDirective() error = %v", err)
+			}
+			if marked != tc.wantMarked {
+				t.Errorf("marked = %v, want %v", marked, tc.wantMarked)
+			}
+			if len(cond) != len(tc.wantCond) {
+				t.Fatalf("cond = %v, want %v", cond, tc.wantCond)
+			}
+			for i := range cond {
+				if cond[i] != tc.wantCond[i] {
+					t.Errorf("cond[%d] = %q, want %q", i, cond[i], tc.wantCond[i])
+				}
+			}
+		})
+	}
 }
 
 func TestPurityFactGob(t *testing.T) {

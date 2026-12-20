@@ -144,7 +144,10 @@ func collectTargets(pass *analysis.Pass) ([]target, error) {
 			if !ok {
 				continue
 			}
-			condNames, marked := parsePureDirective(fd.Doc)
+			condNames, marked, err := parsePureDirective(fd.Doc)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", pass.Fset.Position(fd.Name.Pos()), err)
+			}
 			if !marked {
 				continue
 			}
@@ -175,12 +178,12 @@ func ssaPkg(pass *analysis.Pass) *buildssa.SSA {
 	return pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA)
 }
 
-// parsePureDirective looks for //purity:pure, optionally with if=<param>[,<param>...]
-// conditions. Malformed arguments do not match, preserving the old behavior of
-// ignoring a directive with unrecognized trailing text.
-func parsePureDirective(doc *ast.CommentGroup) (condNames []string, marked bool) {
+// parsePureDirective looks for //purity:pure, optionally with
+// if=<param>[,<param>...] conditions. Unknown or malformed arguments are
+// reported as an error so a typo cannot silently skip checking a function.
+func parsePureDirective(doc *ast.CommentGroup) (condNames []string, marked bool, err error) {
 	if doc == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	for _, comment := range doc.List {
 		d, ok := ast.ParseDirective(comment.Slash, comment.Text)
@@ -189,34 +192,25 @@ func parsePureDirective(doc *ast.CommentGroup) (condNames []string, marked bool)
 		}
 		args := strings.TrimSpace(d.Args)
 		if args == "" {
-			return nil, true
+			return nil, true, nil
 		}
 		var names []string
-		valid := true
 		for _, field := range strings.Fields(args) {
 			rest, ok := strings.CutPrefix(field, "if=")
 			if !ok {
-				valid = false
-				break
+				return nil, false, fmt.Errorf("purity: unsupported %s argument %q (supported: if=<param>[,<param>...])", Directive, field)
 			}
 			for _, name := range strings.Split(rest, ",") {
 				name = strings.TrimSpace(name)
 				if name == "" {
-					valid = false
-					break
+					return nil, false, fmt.Errorf("purity: empty parameter name in %s argument %q", Directive, field)
 				}
 				names = append(names, name)
 			}
-			if !valid {
-				break
-			}
 		}
-		if !valid || len(names) == 0 {
-			continue
-		}
-		return names, true
+		return names, true, nil
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 // conditionalParamIndices maps directive parameter names to SSA parameter
