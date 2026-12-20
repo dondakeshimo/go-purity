@@ -259,6 +259,113 @@ func f(s []int) int { sum := 0; for _, v := range s { sum += v }; return sum }`
 	})
 }
 
+// --- Group 5b: panic opt-in ---
+
+func TestAllowPanic(t *testing.T) {
+	panicSrc := `package test
+func f(n int) int {
+	if n <= 0 {
+		panic("n must be positive")
+	}
+	return n
+}`
+	t.Run("default panic impure", func(t *testing.T) {
+		check(t, panicSrc, "f", Impure, RPanic)
+	})
+	t.Run("Config.AllowPanic pure", func(t *testing.T) {
+		prog, fns := testutil.Build(t, panicSrc, "f")
+		rep, err := New(Config{AllowPanic: true}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		res := rep.Results[fns[0]]
+		if res.Verdict != Pure {
+			t.Fatalf("verdict = %v, want Pure\nreasons: %s", res.Verdict, formatReasons(res))
+		}
+	})
+	t.Run("recover remains impure", func(t *testing.T) {
+		src := `package test
+func f() any { return recover() }`
+		prog, fns := testutil.Build(t, src, "f")
+		rep, err := New(Config{AllowPanic: true}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		res := rep.Results[fns[0]]
+		if res.Verdict != Impure || !hasCode(res, RRecover) {
+			t.Fatalf("verdict = %v, want Impure/RRecover; reasons: %s", res.Verdict, formatReasons(res))
+		}
+	})
+	t.Run("AllowPanicFor selects functions", func(t *testing.T) {
+		src := `package test
+func allowed(n int) int {
+	if n <= 0 {
+		panic("bad")
+	}
+	return n
+}
+func denied(n int) int {
+	if n <= 0 {
+		panic("bad")
+	}
+	return n
+}`
+		prog, fns := testutil.Build(t, src, "allowed", "denied")
+		rep, err := New(Config{AllowPanicFor: func(fn *ssa.Function) bool {
+			return fn.Name() == "allowed"
+		}}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		if res := rep.Results[fns[0]]; res.Verdict != Pure {
+			t.Errorf("allowed verdict = %v, want Pure; reasons: %s", res.Verdict, formatReasons(res))
+		}
+		if res := rep.Results[fns[1]]; res.Verdict != Impure || !hasCode(res, RPanic) {
+			t.Errorf("denied verdict = %v, want Impure/RPanic; reasons: %s", res.Verdict, formatReasons(res))
+		}
+	})
+	t.Run("AllowPanicFor does not extend to callees", func(t *testing.T) {
+		src := `package test
+func allowed() {
+	helper()
+}
+func helper() {
+	panic("bad")
+}`
+		prog, fns := testutil.Build(t, src, "allowed")
+		rep, err := New(Config{AllowPanicFor: func(fn *ssa.Function) bool {
+			return fn.Name() == "allowed"
+		}}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		res := rep.Results[fns[0]]
+		if res.Verdict != Impure {
+			t.Fatalf("verdict = %v, want Impure; reasons: %s", res.Verdict, formatReasons(res))
+		}
+	})
+	t.Run("other effects remain impure", func(t *testing.T) {
+		src := `package test
+var g int
+func f() {
+	g = 1
+	panic("x")
+}`
+		prog, fns := testutil.Build(t, src, "f")
+		rep, err := New(Config{AllowPanic: true}).Analyze(prog, fns)
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		res := rep.Results[fns[0]]
+		if res.Verdict != Impure || !hasCode(res, RStoreGlobal) {
+			t.Fatalf("verdict = %v, want Impure/RStoreGlobal; reasons: %s", res.Verdict, formatReasons(res))
+		}
+		if hasCode(res, RPanic) {
+			t.Errorf("RPanic should be absent with AllowPanic; reasons: %s", formatReasons(res))
+		}
+	})
+}
+
 // --- Group 6: unsafe / reflect ---
 
 func TestUnsafeReflect(t *testing.T) {

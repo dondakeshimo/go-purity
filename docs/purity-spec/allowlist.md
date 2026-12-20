@@ -24,7 +24,7 @@
 |---|---|
 | 純粋 | `len` `cap` `min` `max` `complex` `real` `imag` |
 | 不純（書込系） | `append` `copy` `clear` `delete`（書き込み先がローカルなら純粋） |
-| 不純 | `close` `panic` `recover` `print` `println` |
+| 不純 | `close` `panic` `recover` `print` `println`（`panic` は opt-in 時のみ免除。`recover` は常に不純） |
 | 純粋（合成イントリンシック） | `ssa:wrapnilchk` `ssa:deferstack` |
 
 ## allowlist

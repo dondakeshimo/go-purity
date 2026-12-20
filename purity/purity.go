@@ -73,6 +73,15 @@ type Config struct {
 	// contain every possible implementation, such as when analyzing a single
 	// package with go/analysis. The zero value assumes a closed, whole program.
 	OpenWorld bool //exhaustruct:optional
+	// AllowPanic treats panic as a non-observable effect for purity, so a
+	// function that panics only to report a violated precondition can still
+	// be pure. recover remains impure regardless of this setting.
+	AllowPanic bool //exhaustruct:optional
+	// AllowPanicFor selects additional functions for which panic is allowed,
+	// in addition to AllowPanic. It supports per-declaration opt-ins such as
+	// the analyzer's allow=panic directive. Only panic in the selected
+	// function itself is exempted; recover is never exempted.
+	AllowPanicFor func(*ssa.Function) bool //exhaustruct:optional
 	// External resolves the verdict of a function that has no SSA body.
 	// It is consulted after the unsafe/reflect/cgo special cases and before
 	// the built-in allowlist/denylist. Returning ok=false falls through to
