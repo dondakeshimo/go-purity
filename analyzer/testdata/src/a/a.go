@@ -3,12 +3,12 @@ package a
 import "fmt"
 
 //purity:pure
-func Pure(x int) int { // want Pure:"pure 0 2"
+func Pure(x int) int { // want Pure:"pure 0 3"
 	return x + 1
 }
 
 //purity:pure
-func Impure() { // want `function Impure is impure: RCallsImpure \(fmt\.Println\)` Impure:"impure 0 2"
+func Impure() { // want `function Impure is impure: RCallsImpure \(fmt\.Println\)` Impure:"impure 0 3"
 	fmt.Println("x")
 }
 
@@ -19,12 +19,12 @@ func localCallback() int {
 }
 
 //purity:pure
-func Unknown(f func() int) int { // want `function Unknown is unknown \(not provably pure\): RIndirectCall` Unknown:"unknown 0 2"
+func Unknown(f func() int) int { // want `function Unknown is unknown \(not provably pure\): RIndirectCall` Unknown:"unknown 0 3"
 	return f()
 }
 
 //purity:pure
-func PureFunction(x int) int { // want PureFunction:"pure 0 2"
+func PureFunction(x int) int { // want PureFunction:"pure 0 3"
 	return x * 2
 }
 
@@ -36,7 +36,7 @@ func NearMissDirective() {
 var global int
 
 //purity:pure
-func ReadsGlobal(x int) int { // want `function ReadsGlobal is impure: RReadGlobal at` ReadsGlobal:"impure 0 2"
+func ReadsGlobal(x int) int { // want `function ReadsGlobal is impure: RReadGlobal at` ReadsGlobal:"impure 0 3"
 	return global + x
 }
 
@@ -47,12 +47,12 @@ func Unmarked() {
 type T struct{}
 
 //purity:pure
-func (T) PureReceiver(x int) int { // want PureReceiver:"pure 0 2"
+func (T) PureReceiver(x int) int { // want PureReceiver:"pure 0 3"
 	return x * 2
 }
 
 //purity:pure
-func (T) ImpureMethod() { // want `function ImpureMethod is impure: RCallsImpure` ImpureMethod:"impure 0 2"
+func (T) ImpureMethod() { // want `function ImpureMethod is impure: RCallsImpure` ImpureMethod:"impure 0 3"
 	fmt.Println("x")
 }
 
@@ -68,6 +68,6 @@ func (T) M() int {
 // resolved when an external caller can pass another implementation.
 //
 //purity:pure
-func InterfaceParam(i I) int { // want `function InterfaceParam is unknown \(not provably pure\): RIndirectCall` InterfaceParam:"unknown 0 2"
+func InterfaceParam(i I) int { // want `function InterfaceParam is unknown \(not provably pure\): RIndirectCall` InterfaceParam:"unknown 0 3"
 	return i.M()
 }

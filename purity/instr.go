@@ -27,8 +27,10 @@ type callSite struct {
 
 type funcInfo struct {
 	fn           *ssa.Function
-	localReasons []Reason   //exhaustruct:optional
-	callSites    []callSite //exhaustruct:optional
+	localReasons []Reason                //exhaustruct:optional
+	callSites    []callSite              //exhaustruct:optional
+	requirements []requirement           //exhaustruct:optional
+	condParams   map[*ssa.Parameter]bool //exhaustruct:optional
 }
 
 func (fi *funcInfo) addReason(r Reason) {
@@ -39,7 +41,13 @@ func (fi *funcInfo) addReason(r Reason) {
 // It enqueues the in-program callees it discovers.
 func (a *Analyzer) analyzeFunc(fn *ssa.Function, cg *callgraph.Graph, prog *ssa.Program, enqueue func(*ssa.Function)) *funcInfo {
 	si := newSharedInfo(fn)
-	info := &funcInfo{fn: fn}
+	condParams := map[*ssa.Parameter]bool{}
+	for _, idx := range a.conditionalParams(fn) {
+		if idx >= 0 && idx < len(fn.Params) {
+			condParams[fn.Params[idx]] = true
+		}
+	}
+	info := &funcInfo{fn: fn, condParams: condParams}
 	for _, blk := range fn.Blocks {
 		for _, instr := range blk.Instrs {
 			a.instructionReasons(instr, si, cg, prog, info, enqueue)
@@ -193,13 +201,26 @@ func (a *Analyzer) handleCall(cc *ssa.CallCommon, site ssa.CallInstruction, kind
 		return
 	}
 
+	// A call through a conditional parameter is assumed pure: the caller of
+	// this function must discharge the condition with a pure function value.
+	if p, ok := cc.Value.(*ssa.Parameter); ok && info.condParams[p] {
+		return
+	}
+
 	if callee := cc.StaticCallee(); callee != nil {
 		if len(callee.Blocks) == 0 {
-			for _, r := range externalReasons(a.classifyExternal(callee)) {
+			v, reasons, cond := a.classifyExternal(callee)
+			for _, r := range externalReasons(v, reasons) {
 				r.Pos = pos
 				info.addReason(r)
 			}
+			if v == Pure && len(cond) > 0 {
+				a.checkConditionalCall(callee, cond, cc, pos, si, info, enqueue)
+			}
 			return
+		}
+		if cond := a.conditionalParams(callee); len(cond) > 0 {
+			a.checkConditionalCall(callee, cond, cc, pos, si, info, enqueue)
 		}
 		enqueue(callee)
 		info.callSites = append(info.callSites, callSite{kind: kind, callees: []*ssa.Function{callee}, pos: pos})
@@ -208,8 +229,10 @@ func (a *Analyzer) handleCall(cc *ssa.CallCommon, site ssa.CallInstruction, kind
 
 	// Dynamic dispatch. In an open world, CHA candidates from the current
 	// program are not exhaustive: callers outside prog may supply callback
-	// functions or interface implementations. Keep such calls UNKNOWN.
-	if a.cfg.OpenWorld {
+	// functions or interface implementations. Keep such calls UNKNOWN unless
+	// the receiver is a sealed interface, whose implementations are closed.
+	sealed := cc.IsInvoke() && a.isSealedInterface(cc.Value.Type())
+	if a.cfg.OpenWorld && !sealed {
 		info.addReason(Reason{Code: RIndirectCall, Pos: pos})
 		return
 	}
@@ -221,11 +244,18 @@ func (a *Analyzer) handleCall(cc *ssa.CallCommon, site ssa.CallInstruction, kind
 	var inProgram []*ssa.Function
 	for _, callee := range callees {
 		if len(callee.Blocks) == 0 {
-			for _, r := range externalReasons(a.classifyExternal(callee)) {
+			v, reasons, cond := a.classifyExternal(callee)
+			for _, r := range externalReasons(v, reasons) {
 				r.Pos = pos
 				info.addReason(r)
 			}
+			if v == Pure && len(cond) > 0 {
+				a.checkConditionalCall(callee, cond, cc, pos, si, info, enqueue)
+			}
 			continue
+		}
+		if cond := a.conditionalParams(callee); len(cond) > 0 {
+			a.checkConditionalCall(callee, cond, cc, pos, si, info, enqueue)
 		}
 		enqueue(callee)
 		inProgram = append(inProgram, callee)
