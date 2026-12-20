@@ -1,9 +1,12 @@
 // Package analyzer provides the go/analysis frontend for go-purity.
 //
-// The analyzer only checks functions annotated with the
-// "//purity:pure" directive. A function that the purity core cannot
-// prove pure is reported as a diagnostic; functions without the directive
-// are ignored.
+// The analyzer checks functions annotated with the "//purity:pure"
+// directive. Placing the directive in a package doc comment instead applies
+// it to every function and method declared in the package (excluding
+// _test.go files and init). Individual functions can opt out of a
+// package-level directive with "//purity:impure". A function that the purity
+// core cannot prove pure is reported as a diagnostic; functions outside the
+// directive scope are ignored.
 package analyzer
 
 import (
@@ -21,18 +24,29 @@ import (
 )
 
 // Directive requests a purity check for the immediately following function
-// declaration.
+// declaration. In a package doc comment it requests a purity check for every
+// function and method declared in the package.
 const Directive = "//purity:pure"
 
-// Parse the public directive once so a malformed constant fails fast instead
+// ImpureDirective opts a function out of a package-level purity check. It is
+// meant to make intentional exceptions explicit and greppable; an explanation
+// can follow as directive arguments or in an adjacent comment.
+const ImpureDirective = "//purity:impure"
+
+// Parse the public directives once so a malformed constant fails fast instead
 // of silently matching nothing.
-var directiveTool, directiveName = func() (string, string) {
-	d, ok := ast.ParseDirective(token.NoPos, Directive)
+var (
+	directiveTool, directiveName = parseDirectiveConstant(Directive)
+	impureTool, impureName       = parseDirectiveConstant(ImpureDirective)
+)
+
+func parseDirectiveConstant(s string) (string, string) {
+	d, ok := ast.ParseDirective(token.NoPos, s)
 	if !ok || d.Args != "" {
-		panic(fmt.Sprintf("analyzer: invalid purity directive %q", Directive))
+		panic(fmt.Sprintf("analyzer: invalid purity directive %q", s))
 	}
 	return d.Tool, d.Name
-}()
+}
 
 // New returns a new purity analyzer. Each call returns an independent
 // Analyzer with its own flag set.
@@ -90,7 +104,7 @@ func run(pass *analysis.Pass) (any, error) {
 		if res == nil {
 			return nil, fmt.Errorf("purity: no result for %s", t.decl.Name.Name)
 		}
-		// Export the core verdict for every annotated function, including
+		// Export the core verdict for every target function, including
 		// impure and unknown results. Consumers use the fact as a propagated
 		// analysis result, not as proof that the declaration is correct.
 		pass.ExportObjectFact(t.obj, &PurityFact{
@@ -115,13 +129,34 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// collectTargets returns the marked functions in the package, in source order.
+// collectTargets returns the target functions in the package, in source order.
+// A function is a target when it has its own //purity:pure directive or is
+// covered by a package-level directive and not opted out with //purity:impure.
 func collectTargets(pass *analysis.Pass) ([]target, error) {
+	pkgPure, err := packageDirective(pass)
+	if err != nil {
+		return nil, err
+	}
 	var targets []target
 	for _, file := range pass.Files {
+		testFile := isTestFile(pass, file)
 		for _, decl := range file.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || !hasDirective(fd.Doc) {
+			if !ok {
+				continue
+			}
+			pure, impure := parseDirectives(fd.Doc)
+			if pure && impure {
+				return nil, fmt.Errorf("purity: conflicting %s and %s directives on %s", Directive, ImpureDirective, fd.Name.Name)
+			}
+			if impure {
+				continue
+			}
+			// A package-level directive covers non-test declarations, except
+			// init and blank functions which cannot be checked meaningfully
+			// as regular pure functions.
+			covered := pkgPure && !testFile && fd.Name.Name != "init" && fd.Name.Name != "_"
+			if !pure && !covered {
 				continue
 			}
 			obj, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func)
@@ -138,13 +173,44 @@ func collectTargets(pass *analysis.Pass) ([]target, error) {
 	return targets, nil
 }
 
+// packageDirective reports whether any non-test file's package doc comment
+// contains //purity:pure.
+func packageDirective(pass *analysis.Pass) (bool, error) {
+	enabled := false
+	for _, file := range pass.Files {
+		if isTestFile(pass, file) {
+			continue
+		}
+		pure, impure := parseDirectives(file.Doc)
+		if pure && impure {
+			return false, fmt.Errorf("purity: conflicting %s and %s directives in package doc comment", Directive, ImpureDirective)
+		}
+		if impure {
+			return false, fmt.Errorf("purity: %s is not valid in a package doc comment", ImpureDirective)
+		}
+		if pure {
+			enabled = true
+		}
+	}
+	return enabled, nil
+}
+
+// isTestFile reports whether file is a Go test file, which is excluded from
+// package-wide directives.
+func isTestFile(pass *analysis.Pass, file *ast.File) bool {
+	return strings.HasSuffix(pass.Fset.Position(file.Pos()).Filename, "_test.go")
+}
+
 func ssaPkg(pass *analysis.Pass) *buildssa.SSA {
 	return pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA)
 }
 
-func hasDirective(doc *ast.CommentGroup) bool {
+// parseDirectives reports whether doc contains the purity directives. The
+// pure directive takes no arguments; the impure directive accepts optional
+// arguments as a human-readable reason.
+func parseDirectives(doc *ast.CommentGroup) (pure, impure bool) {
 	if doc == nil {
-		return false
+		return false, false
 	}
 	for _, comment := range doc.List {
 		d, ok := ast.ParseDirective(comment.Slash, comment.Text)
@@ -152,10 +218,13 @@ func hasDirective(doc *ast.CommentGroup) bool {
 			continue
 		}
 		if d.Tool == directiveTool && d.Name == directiveName && d.Args == "" {
-			return true
+			pure = true
+		}
+		if d.Tool == impureTool && d.Name == impureName {
+			impure = true
 		}
 	}
-	return false
+	return pure, impure
 }
 
 func strictEnabled(a *analysis.Analyzer) bool {

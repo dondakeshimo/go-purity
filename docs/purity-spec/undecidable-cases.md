@@ -58,7 +58,7 @@
 
 | ID | ケース | 理由 | 推奨デフォルト |
 |---|---|---|---|
-| F.26 | 他パッケージ/標準ライブラリの未解析関数 | allowlist 外 | annotated 関数は `go/analysis` Fact（直接静的呼び出しのみ）で解決。未 annotated は allowlist/denylist、なければ `UNKNOWN`（→ fail） |
+| F.26 | 他パッケージ/標準ライブラリの未解析関数 | allowlist 外 | ディレクティブ対象関数（パッケージ単位を含む）は `go/analysis` Fact（直接静的呼び出しのみ）で解決。それ以外は allowlist/denylist、なければ `UNKNOWN`（→ fail） |
 | F.27 | コールバックとして渡される純粋関数 | 「関数の純粋性」と「呼び出し文脈」の分離が必要 | 関数本体を解析し、呼び出し元文脈は判定に影響させない |
 | F.28 | メソッド値・束縛メソッド | レシーバが関数値に閉じ込められる | closed-world では CHA/ルート分類で追跡。`OpenWorld` では `UNKNOWN` |
 

@@ -41,12 +41,22 @@
 | 関数内ローカル割当（`Alloc`/`MakeSlice`/`MakeMap`） | `PURE` |
 | 分類不能（呼び出し戻り値等） | `IMPURE`（`Provisional` フラグ付与） |
 
+## ディレクティブ
+
+`go/analysis` フロントエンドは、関数単位とパッケージ単位の `//purity:pure` ディレクティブを受け付ける。
+
+- 関数の doc コメントに置かれた `//purity:pure` は、その関数（メソッドを含む）を検査対象にする。
+- パッケージ doc コメントに置かれた `//purity:pure` は、そのパッケージで宣言されたすべての関数・メソッドを `//purity:pure` annotated とみなす。対象は `_test.go` ファイルと `init` 関数を除く。非テストファイルのいずれかのパッケージ doc コメントにディレクティブがあれば、複数ファイル構成のパッケージ全体に適用される。
+- パッケージ単位ディレクティブの対象関数は、関数 doc コメントの `//purity:impure` で明示的に除外できる。理由はディレクティブ引数または隣接コメントに書くことを推奨する（ツールは理由の有無を強制しない）。除外された関数は Fact を export しない。
+- `_test.go` 内の関数はパッケージ単位ディレクティブの対象外だが、明示的な `//purity:pure` は従来どおり検査される。
+- 同一関数に `//purity:pure` と `//purity:impure` が併記された場合、パッケージ doc コメントに `//purity:impure` が書かれた場合、またはパッケージ doc コメントで両指令が競合した場合は設定エラーとして報告する。
+
 ## パッケージ間解決（Facts）
 
 `go/analysis` フロントエンドは、annotated 関数のコア判定結果を object fact（`analyzer.PurityFact`）として export し、依存パッケージの直接的な静的呼び出しで import する。
 
 - Fact は `Verdict` / `Policy`（`ReadPolicy`） / `Version` / `Provisional` を持つ。`token.Position` や `*ssa.Function` など gob 非対応・プロセス依存の値は含めない。
-- export 対象は `//purity:pure` で annotated された関数のみ。未 annotated の外部関数は従来どおり allowlist/denylist か `UNKNOWN`。
+- export 対象は `//purity:pure` の対象となった関数のみ（パッケージ単位ディレクティブで対象になった関数を含む）。`//purity:impure` で除外された関数や未 annotated の外部関数は Fact を持たず、従来どおり allowlist/denylist か `UNKNOWN`。
 - `ReadPolicy` または `Version` が一致しない Fact は採用せず、`UNKNOWN`（`RCallsUnknown`）として扱う。annotated 関数を粗い allowlist/denylist で再分類しないため、フォールバックはしない。soundness を優先する。
 - Fact はコアの判定結果であり、ユーザーの宣言を無条件に信用する contract ではない。`IMPURE` / `UNKNOWN` もそのまま伝播する。`Provisional` も伝播する。
 - 解決するのは直接的な静的呼び出しのみ。interface method や関数値の動的呼び出しは `OpenWorld` のまま `UNKNOWN`。
