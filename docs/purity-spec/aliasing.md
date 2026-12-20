@@ -11,9 +11,11 @@
 | `Global`（パッケージ変数） | `IMPURE` | `RStoreGlobal` |
 | 参照型 `Parameter`（ポインタ・スライス・マップ引数） | `IMPURE` | `RStoreParam` / `RMapUpdate` |
 | `Alloc` / `MakeSlice` / `MakeMap`（関数内ローカル割当） | `PURE` | （なし） |
-| 分類不能（呼び出し戻り値・`FreeVar`・`Phi` 混合等） | `IMPURE`（暫定） | `RStoreOther`（`Provisional`） |
+| 既知の新規割当関数の戻り値（`maps.Clone` `slices.Clone` 等） | `PURE` | （なし） |
+| 既知のエイリアス関数の戻り値（`slices.Clip` `slices.Insert` 等） | 第 1 引数の根を継承 | （なし） |
+| 分類不能（未モデル化の呼び出し戻り値・`FreeVar`・`Phi` 混合等） | `IMPURE`（暫定） | `RStoreOther`（`Provisional`） |
 
-`append`/`copy`/`clear`/`delete` も同様に、第 1 引数（書き込み先）の根で判定する。ローカルなら `PURE`、参照型引数・グローバルなら `IMPURE`、分類不能なら `IMPURE`（`Provisional`）。
+`append`/`copy`/`clear`/`delete` も同様に、第 1 引数（書き込み先）の根で判定する。ローカルなら `PURE`、参照型引数・グローバルなら `IMPURE`、分類不能なら `IMPURE`（`Provisional`）。標準ライブラリのインプレース関数（`slices.Sort` `slices.Reverse` `maps.Copy` `maps.DeleteFunc` 等）も書き込み先引数の根で判定し、ローカル宛てのときだけ `PURE` とする。新規割当・エイリアスを返す関数の一覧は [allowlist.md](./allowlist.md) を参照。
 
 ### なぜ「ローカル書き込みは PURE」とみなせるか
 
@@ -30,7 +32,7 @@
 ## 現状の制約（既知の誤検出）
 
 - 分類不能（`rootOther`）アドレスへの書き込みは一律 `IMPURE`（`Provisional`）として報告する。実際にはローカル割当を指す場合があり、誤検出となる。
-  - 例: `p := getPtr(); *p = 1`（`getPtr` が `*int` を返す）。呼び出し戻り値の行き先を追跡しないため、`getPtr` が新規割当を返すことを証明できず `IMPURE` になる。
+  - 例: `p := getPtr(); *p = 1`（`getPtr` が `*int` を返す）。呼び出し戻り値の行き先を追跡しないため、`getPtr` が新規割当を返すことを証明できず `IMPURE` になる。既知の標準ライブラリ関数（`maps.Clone` 等）は個別にモデル化して `rootLocal` とするが、任意の関数呼び出し結果は依然 `rootOther` である。
 - 完全なエスケープ解析（後述）を導入すれば、この種の誤検出を `PURE` に緩和できる。
 
 ## ロードマップ: エスケープ解析の段階導入

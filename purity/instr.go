@@ -60,7 +60,7 @@ func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg 
 		if isAddrOperand(instr, idx) {
 			continue
 		}
-		if rootOf(*op) == rootGlobal {
+		if a.rootOf(*op) == rootGlobal {
 			info.addReason(Reason{Code: RReadGlobal, Pos: pos, Detail: (*op).Name()})
 		}
 	}
@@ -71,7 +71,7 @@ func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg 
 		// only observable if the allocation escapes, and escape is always
 		// accompanied by another impure operation (global/param store, channel
 		// send, or a call). See docs/purity-spec/aliasing.md.
-		switch rootOf(ins.Addr) {
+		switch a.rootOf(ins.Addr) {
 		case rootGlobal:
 			info.addReason(Reason{Code: RStoreGlobal, Pos: pos, Detail: ins.Addr.Name()})
 		case rootParam:
@@ -83,7 +83,7 @@ func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg 
 		}
 
 	case *ssa.MapUpdate:
-		switch rootOf(ins.Map) {
+		switch a.rootOf(ins.Map) {
 		case rootLocal:
 			// local map: pure
 		case rootGlobal, rootParam:
@@ -194,8 +194,8 @@ func (a *Analyzer) handleCall(cc *ssa.CallCommon, site ssa.CallInstruction, kind
 	}
 
 	if callee := cc.StaticCallee(); callee != nil {
-		if len(callee.Blocks) == 0 {
-			for _, r := range externalReasons(a.classifyExternal(callee)) {
+		if target := externalInstantiationOrigin(callee); len(target.Blocks) == 0 {
+			for _, r := range externalReasons(a.classifyExternalCall(target, cc.Args)) {
 				r.Pos = pos
 				info.addReason(r)
 			}
@@ -220,8 +220,8 @@ func (a *Analyzer) handleCall(cc *ssa.CallCommon, site ssa.CallInstruction, kind
 	}
 	var inProgram []*ssa.Function
 	for _, callee := range callees {
-		if len(callee.Blocks) == 0 {
-			for _, r := range externalReasons(a.classifyExternal(callee)) {
+		if target := externalInstantiationOrigin(callee); len(target.Blocks) == 0 {
+			for _, r := range externalReasons(a.classifyExternalCall(target, cc.Args)) {
 				r.Pos = pos
 				info.addReason(r)
 			}
@@ -252,7 +252,7 @@ func (a *Analyzer) readRefReason(v ssa.Value, si *sharedInfo) (ReasonCode, bool)
 	if !si.mayBeShared(v) {
 		return 0, false
 	}
-	if rootOf(v) == rootParam {
+	if a.rootOf(v) == rootParam {
 		return RReadParam, true
 	}
 	return RReadShared, true

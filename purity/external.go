@@ -23,6 +23,18 @@ func fullName(fn *ssa.Function) string {
 	return pkg + "." + fn.Name()
 }
 
+// externalInstantiationOrigin unwraps a synthetic generic instantiation
+// wrapper when its origin declaration has no SSA body. The wrapper's body
+// merely forwards to the origin, so classifying the wrapper's own parameter
+// roots would lose the caller's local/parameter distinction. Other functions
+// (including wrappers around in-program generic origins) are returned as-is.
+func externalInstantiationOrigin(fn *ssa.Function) *ssa.Function {
+	if origin := fn.Origin(); origin != nil && len(origin.Blocks) == 0 {
+		return origin
+	}
+	return fn
+}
+
 // classifyExternal classifies a function with no SSA body (external package
 // function, builtin-free declaration, etc.).
 func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
@@ -63,6 +75,34 @@ func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
 		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn}}
 	}
 	return Unknown, []Reason{{Code: RExternalUnmodeled, Detail: name, Callee: fn}}
+}
+
+// classifyExternalCall classifies a call to an external function. In-place
+// functions such as slices.Sort and maps.Copy are modeled like append/copy:
+// they are pure only when the destination argument has a local root.
+func (a *Analyzer) classifyExternalCall(fn *ssa.Function, args []ssa.Value) (Verdict, []Reason) {
+	name := fullName(fn)
+	if argIndex, ok := a.writeExact[name]; ok {
+		if a.cfg.External != nil {
+			if v, ok := a.cfg.External(fn); ok {
+				return externalVerdict(fn, v)
+			}
+		}
+		kind := rootOther
+		if argIndex < len(args) {
+			kind = a.rootOf(args[argIndex])
+		}
+		if kind == rootLocal {
+			return Pure, nil
+		}
+		return Impure, []Reason{{
+			Code:        RCallsImpure,
+			Detail:      name,
+			Callee:      fn,
+			Provisional: kind == rootOther,
+		}}
+	}
+	return a.classifyExternal(fn)
 }
 
 // externalVerdict converts a resolved external verdict into a Verdict and
@@ -109,7 +149,7 @@ func (a *Analyzer) classifyBuiltin(b *ssa.Builtin, args []ssa.Value) []Reason {
 		// local mutation; a reference-typed parameter or global is shared.
 		kind := rootOther
 		if len(args) > 0 {
-			kind = rootOf(args[0])
+			kind = a.rootOf(args[0])
 		}
 		if kind == rootLocal {
 			return nil
@@ -160,6 +200,30 @@ func initAllowlist(a *Analyzer) {
 	addPkg("crypto/sha1")
 	addPkg("crypto/sha256")
 	addPkg("crypto/sha512")
+
+	// errors: error constructors and inspection helpers. Is and Unwrap may
+	// invoke user-defined methods; see docs/purity-spec/allowlist.md. As is
+	// modeled as a conditional write to its target in initCallModels.
+	add("errors", "New", "Is", "AsType", "Unwrap", "Join")
+
+	// fmt: pure string formatting and error construction. Printing and
+	// scanning remain covered by the package-level denylist.
+	add("fmt", "Errorf", "Sprintf", "Sprint", "Sprintln")
+
+	// maps: non-mutating helpers. Mutating helpers (Copy, DeleteFunc, Insert)
+	// are modeled in initCallModels like append/copy.
+	add("maps", "All", "Clone", "Collect", "Equal", "EqualFunc", "Keys", "Values")
+
+	// slices: non-mutating helpers. In-place helpers are modeled in
+	// initCallModels like append/copy.
+	add("slices",
+		"All", "Backward", "BinarySearch", "BinarySearchFunc", "Chunk",
+		"Clip", "Clone", "Collect", "Compare", "CompareFunc", "Concat",
+		"Contains", "ContainsFunc", "Equal", "EqualFunc", "Index",
+		"IndexFunc", "IsSorted", "IsSortedFunc", "Max", "MaxFunc", "Min",
+		"MinFunc", "Repeat", "Sorted", "SortedFunc", "SortedStableFunc",
+		"Values",
+	)
 
 	// strings: pure functions (not the Builder type's methods).
 	add("strings",
@@ -269,4 +333,57 @@ func initDenylist(a *Analyzer) {
 		"Now", "Since", "Until", "Sleep", "After", "AfterFunc", "Tick",
 		"NewTimer", "NewTicker",
 	)
+}
+
+// initCallModels seeds the models for standard-library calls that allocate
+// fresh values, alias their first argument, or write to an argument.
+func initCallModels(a *Analyzer) {
+	addAlloc := func(names ...string) {
+		for _, name := range names {
+			a.allocExact[name] = struct{}{}
+		}
+	}
+	addAlias := func(names ...string) {
+		for _, name := range names {
+			a.aliasExact[name] = struct{}{}
+		}
+	}
+	addWrite := func(name string, arg int) {
+		a.writeExact[name] = arg
+	}
+
+	// Functions whose result is a freshly allocated value with no aliases into
+	// shared state. Writes into the result are local writes.
+	addAlloc(
+		"maps.Clone", "maps.Collect",
+		"slices.Clone", "slices.Collect", "slices.Sorted",
+		"slices.SortedFunc", "slices.SortedStableFunc", "slices.Repeat",
+		"slices.Concat",
+	)
+
+	// Functions whose result aliases their first argument.
+	addAlias(
+		"slices.AppendSeq", "slices.Clip", "slices.Compact",
+		"slices.CompactFunc", "slices.Delete", "slices.DeleteFunc",
+		"slices.Grow", "slices.Insert", "slices.Replace",
+	)
+
+	// In-place functions: pure only when the destination argument is local.
+	addWrite("maps.Copy", 0)
+	addWrite("maps.DeleteFunc", 0)
+	addWrite("maps.Insert", 0)
+	addWrite("slices.AppendSeq", 0)
+	addWrite("slices.Compact", 0)
+	addWrite("slices.CompactFunc", 0)
+	addWrite("slices.Delete", 0)
+	addWrite("slices.DeleteFunc", 0)
+	addWrite("slices.Grow", 0)
+	addWrite("slices.Insert", 0)
+	addWrite("slices.Replace", 0)
+	addWrite("slices.Reverse", 0)
+	addWrite("slices.Sort", 0)
+	addWrite("slices.SortFunc", 0)
+	addWrite("slices.SortStableFunc", 0)
+	// errors.As writes through its target pointer argument.
+	addWrite("errors.As", 1)
 }

@@ -220,6 +220,15 @@ type Analyzer struct {
 	allowPkg   map[string]struct{}
 	denyExact  map[string]struct{}
 	denyPkg    map[string]struct{}
+	// allocExact names external functions whose result is a freshly allocated
+	// value with no aliases into shared state (maps.Clone, slices.Clone, ...).
+	allocExact map[string]struct{}
+	// aliasExact names external functions whose result aliases their first
+	// argument (slices.Clip, slices.Insert, ...).
+	aliasExact map[string]struct{}
+	// writeExact maps in-place external functions to the index of the argument
+	// they write to. They are pure only when that argument's root is local.
+	writeExact map[string]int
 }
 
 // New returns an Analyzer with the given configuration and the built-in
@@ -231,9 +240,13 @@ func New(cfg Config) *Analyzer {
 		allowPkg:   map[string]struct{}{},
 		denyExact:  map[string]struct{}{},
 		denyPkg:    map[string]struct{}{},
+		allocExact: map[string]struct{}{},
+		aliasExact: map[string]struct{}{},
+		writeExact: map[string]int{},
 	}
 	initAllowlist(a)
 	initDenylist(a)
+	initCallModels(a)
 	return a
 }
 
