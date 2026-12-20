@@ -47,10 +47,24 @@
 
 - Fact は `Verdict` / `Policy`（`ReadPolicy`） / `Version` / `Provisional` を持つ。`token.Position` や `*ssa.Function` など gob 非対応・プロセス依存の値は含めない。
 - export 対象は `//purity:pure` で annotated された関数のみ。未 annotated の外部関数は従来どおり allowlist/denylist か `UNKNOWN`。
+- `//purity:const` で検証済みのパッケージ変数は `ImmutableGlobalFact` として export され、他パッケージの読み取り解決と書き込み・アドレス取得の検査に使う。Fact の version が一致しない場合は無視する。
 - `ReadPolicy` または `Version` が一致しない Fact は採用せず、`UNKNOWN`（`RCallsUnknown`）として扱う。annotated 関数を粗い allowlist/denylist で再分類しないため、フォールバックはしない。soundness を優先する。
 - Fact はコアの判定結果であり、ユーザーの宣言を無条件に信用する contract ではない。`IMPURE` / `UNKNOWN` もそのまま伝播する。`Provisional` も伝播する。
 - 解決するのは直接的な静的呼び出しのみ。interface method や関数値の動的呼び出しは `OpenWorld` のまま `UNKNOWN`。
 - `go/analysis` の SSA では、ジェネリック関数のインスタンスの object が origin 宣言を指すため、Fact は origin 単位で共有される。型パラメータのメソッド呼び出しは動的ディスパッチとして `UNKNOWN` のままなので、特定のインスタンス化によって Fact が過大に `PURE` になることはない。
+
+## 不変パッケージ変数（`//purity:const`）
+
+Go は構造体値などを `const` にできないため、パッケージレベルの `var` を定数のように使うことが多い。`var` 宣言のドキュメントコメントに `//purity:const` を付けると、その変数は初期化後不変であることを明示できる。
+
+- 宣言パッケージで、パッケージ初期化（合成 `init`・ユーザー `init` 関数）以外の書き込みがないこと、および変数のアドレスがエスケープしないこと（`&Var`、pointer receiver メソッド呼び出し、他の場所への保存、返却、スライス化など）を検証する。アドレス取得は初期化中も含めて禁止する。
+- 検証に失敗した宣言は宣言位置で診断され、不変変数としては扱わない（読み取りは `RReadGlobal` のまま）。
+- 検証済みの宣言は `ImmutableGlobalFact` として他パッケージへ伝播する。他パッケージからは読み取りのみ可能で、書き込みやアドレス取得は診断される。この検査は `//purity:pure` 関数を含まないパッケージでも行われる。
+- 変数自身の値の読み取り（値型のフィールド・要素、不変ポインタ値の比較、不変スライスの `len`/`cap` など）は `ReadWeak` / `ReadStrict` のいずれでも純粋として扱う。
+- ただし不変変数に格納された参照値を通じた読み取り（不変ポインタのデリファレンス、不変スライス/マップの要素参照・range、不変マップ/チャネルの `len`）は、参照先の内容が可変であるため純粋とは扱わず `RReadGlobal` のままである。
+- `//purity:const` を付けていないパッケージ変数は従来どおり `RReadGlobal`（自動判定は行わない）。
+
+コア API では `purity.Config.ImmutableGlobals` に検証済みの `*types.Var` を渡すことで同じ扱いになる。
 
 ## 判定根拠（ReasonCode）
 
@@ -67,7 +81,7 @@
 
 | 読み出し対象 | `ReadWeak`（既定） | `ReadStrict` |
 |---|---|---|
-| パッケージ変数 | `IMPURE` | `IMPURE` |
+| パッケージ変数 | `IMPURE`（検証済み `//purity:const` の安全な読み取りは `PURE`） | `IMPURE`（同左） |
 | 参照型引数経由 | `PURE` | `IMPURE` |
 | ローカル・値型引数・`const`・`string` | `PURE` | `PURE` |
 

@@ -42,7 +42,7 @@ module version.)
 | Purity spec (`docs/purity-spec/`) | ✅ Documented |
 | `go/analysis` analyzer (`analyzer` package) | ✅ Implemented |
 | CLI (via `singlechecker`) | ✅ Implemented |
-| Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls |
+| Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls and immutable globals |
 | Escape analysis (phase 2) | 🔜 Roadmap |
 
 ### Core library
@@ -85,6 +85,49 @@ Pass `-strict` to use the strict read policy: reads through pointer, slice, or
 map arguments are then treated as impure (see
 [`docs/purity-spec/`](./docs/purity-spec/)).
 
+### Immutable package-level variables
+
+Go cannot declare struct values as `const`, so package-level `var` sentinels
+are common. Annotate such a declaration with `//purity:const` to use it like a
+constant:
+
+```go
+type Point struct{ x int }
+
+//purity:const
+var Origin = Point{}
+
+//purity:pure
+func Sum(ps []Point) Point {
+    total := Origin
+    for _, p := range ps {
+        total = Point{total.x + p.x}
+    }
+    return total
+}
+```
+
+The analyzer verifies in the declaring package that the variable is never
+written after package initialization (writes from the package initializer and
+`init` functions are allowed) and that its address never escapes: taking
+`&Origin`, passing it to a pointer-receiver method, storing it elsewhere, or
+returning it is rejected. A declaration that fails verification is reported and
+is not treated as immutable. Verified declarations export an
+`ImmutableGlobalFact`, so other packages may read the variable but writes to it
+or address-taking of it from another package are reported.
+
+Reading through a reference value stored in an immutable variable (dereferencing
+an immutable pointer, indexing an immutable slice or map, ranging over it) is
+not treated as pure, because the referenced contents remain mutable. Comparing
+an immutable pointer value or reading `len` of an immutable slice is pure
+(the slice header lives in the variable). `len` of an immutable map or channel
+stays impure (`RReadGlobal`) because it reads state reachable through the
+reference.
+
+The directive applies to a `var` declaration; when placed above a `var (...)`
+block it applies to every spec in the block. It is opt-in: unannotated
+package-level variables remain `RReadGlobal`.
+
 ### Cross-package resolution
 
 Purity is analyzed one package at a time, but annotated functions publish
@@ -115,6 +158,9 @@ Remaining limits:
   object of an instance points at the origin. Type-parameter method calls are
   still dynamic dispatch and remain `UNKNOWN`, so an origin fact is never more
   permissive because of a particular instantiation.
+- `//purity:const` variables also propagate as `ImmutableGlobalFact` across
+  packages: reads become pure and writes/address-taking are reported. Facts are
+  checked against a fact version; stale facts are ignored.
 
 The `analyzer` package exposes the same check for use with other
 `go/analysis` drivers:

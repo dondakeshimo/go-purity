@@ -1,6 +1,7 @@
 package purity
 
 import (
+	"go/types"
 	"testing"
 
 	"github.com/dondakeshimo/go-purity/internal/testutil"
@@ -606,4 +607,149 @@ func TestExternalVerdictInvalid(t *testing.T) {
 	if len(reasons) != 1 || reasons[0].Code != RCallsUnknown {
 		t.Fatalf("reasons = %s, want exactly RCallsUnknown", formatReasons(&Result{Reasons: reasons}))
 	}
+}
+
+// --- Group 13: immutable package-level variables ---
+
+func immutableVars(t *testing.T, fn *ssa.Function, names ...string) map[*types.Var]struct{} {
+	t.Helper()
+	out := make(map[*types.Var]struct{}, len(names))
+	for _, name := range names {
+		member := fn.Pkg.Members[name]
+		g, ok := member.(*ssa.Global)
+		if !ok {
+			t.Fatalf("member %q is %T, want *ssa.Global", name, member)
+		}
+		obj, ok := g.Object().(*types.Var)
+		if !ok {
+			t.Fatalf("global %q object is %T, want *types.Var", name, g.Object())
+		}
+		out[obj] = struct{}{}
+	}
+	return out
+}
+
+func checkImmutable(t *testing.T, src, target string, policy ReadPolicy, globals []string, want Verdict, wantCodes ...ReasonCode) *Result {
+	t.Helper()
+	prog, fns := testutil.Build(t, src, target)
+	cfg := Config{ReadPolicy: policy}
+	cfg.ImmutableGlobals = immutableVars(t, fns[0], globals...)
+	rep, err := New(cfg).Analyze(prog, fns)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	res := rep.Results[fns[0]]
+	if res == nil {
+		t.Fatalf("no result for %q", target)
+	}
+	if res.Verdict != want {
+		t.Fatalf("verdict = %v, want %v\nreasons: %s", res.Verdict, want, formatReasons(res))
+	}
+	for _, code := range wantCodes {
+		if !hasCode(res, code) {
+			t.Errorf("missing reason %v in:\n%s", code, formatReasons(res))
+		}
+	}
+	return res
+}
+
+func TestImmutableGlobals(t *testing.T) {
+	repro := `package test
+type Point struct{ x int }
+var Origin = Point{}
+func Sum(ps []Point) Point {
+	total := Origin
+	for _, p := range ps {
+		total = Point{total.x + p.x}
+	}
+	return total
+}`
+
+	t.Run("issue reproduction", func(t *testing.T) {
+		res := checkImmutable(t, repro, "Sum", ReadWeak, []string{"Origin"}, Pure)
+		if len(res.Reasons) != 0 {
+			t.Errorf("reasons = %s, want none", formatReasons(res))
+		}
+	})
+
+	t.Run("struct field read", func(t *testing.T) {
+		src := `package test
+type Point struct{ x, y int }
+var Origin = Point{1, 2}
+func f() int { return Origin.x + Origin.y }`
+		checkImmutable(t, src, "f", ReadWeak, []string{"Origin"}, Pure)
+	})
+
+	t.Run("nested array and struct read", func(t *testing.T) {
+		src := `package test
+type Inner struct{ V int }
+type Outer struct {
+	In  Inner
+	Arr [2]int
+}
+var O = Outer{In: Inner{V: 3}, Arr: [2]int{4, 5}}
+func f() int { return O.In.V + O.Arr[1] }`
+		checkImmutable(t, src, "f", ReadWeak, []string{"O"}, Pure)
+	})
+
+	t.Run("strict policy also accepts immutable value read", func(t *testing.T) {
+		src := `package test
+type Point struct{ x int }
+var Origin = Point{42}
+func f() int { return Origin.x }`
+		checkImmutable(t, src, "f", ReadStrict, []string{"Origin"}, Pure)
+	})
+
+	t.Run("unmarked global remains impure", func(t *testing.T) {
+		src := `package test
+type Point struct{ x int }
+var Origin = Point{}
+func f() int { return Origin.x }`
+		check(t, src, "f", Impure, RReadGlobal)
+	})
+
+	t.Run("write to immutable global is still impure", func(t *testing.T) {
+		src := `package test
+type Point struct{ x int }
+var Origin = Point{}
+func f() { Origin = Point{x: 1} }`
+		checkImmutable(t, src, "f", ReadWeak, []string{"Origin"}, Impure, RStoreGlobal)
+	})
+
+	t.Run("field write to immutable global is still impure", func(t *testing.T) {
+		src := `package test
+var O = struct{ x int }{}
+func f() { O.x = 1 }`
+		checkImmutable(t, src, "f", ReadWeak, []string{"O"}, Impure, RStoreGlobal)
+	})
+
+	t.Run("immutable pointer value comparison is pure", func(t *testing.T) {
+		src := `package test
+type Point struct{ x int }
+var P = &Point{x: 1}
+func f() bool { return P == nil }`
+		checkImmutable(t, src, "f", ReadWeak, []string{"P"}, Pure)
+	})
+
+	t.Run("read through immutable pointer remains impure", func(t *testing.T) {
+		src := `package test
+type Point struct{ x int }
+var P = &Point{x: 1}
+func f() int { return P.x }`
+		checkImmutable(t, src, "f", ReadWeak, []string{"P"}, Impure, RReadGlobal)
+	})
+
+	t.Run("slice element read through immutable slice remains impure", func(t *testing.T) {
+		src := `package test
+var S = []int{1, 2}
+func f() int { return S[0] }`
+		checkImmutable(t, src, "f", ReadWeak, []string{"S"}, Impure, RReadGlobal)
+	})
+
+	t.Run("immutable slice length is pure", func(t *testing.T) {
+		src := `package test
+var S = []int{1, 2}
+func f() int { return len(S) }`
+		checkImmutable(t, src, "f", ReadWeak, []string{"S"}, Pure)
+	})
 }

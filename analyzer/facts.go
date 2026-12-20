@@ -13,6 +13,9 @@ import (
 // version are not reused.
 const purityFactVersion = 2
 
+// immutableFactVersion is the version of the ImmutableGlobalFact payload.
+const immutableFactVersion = 1
+
 // PurityFact records the core verdict for an annotated function so that it can
 // be reused by packages that import it.
 //
@@ -29,6 +32,23 @@ type PurityFact struct {
 
 // AFact marks PurityFact as a go/analysis fact.
 func (*PurityFact) AFact() {}
+
+// ImmutableGlobalFact records that a package-level variable was declared with
+// //purity:const and verified immutable in its declaring package. Other
+// packages import it so that writes and address-taking of the variable can be
+// reported instead of silently invalidating the declaration.
+type ImmutableGlobalFact struct {
+	Version int
+}
+
+// AFact marks ImmutableGlobalFact as a go/analysis fact.
+func (*ImmutableGlobalFact) AFact() {}
+
+// usable reports whether the fact was produced by a compatible analyzer
+// version.
+func (f *ImmutableGlobalFact) usable() bool {
+	return f != nil && f.Version == immutableFactVersion
+}
 
 // usable reports whether the fact was produced by a compatible analyzer
 // version under the same read policy. An incompatible fact is not reused,

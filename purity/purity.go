@@ -11,6 +11,7 @@ package purity
 
 import (
 	"go/token"
+	"go/types"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -79,6 +80,13 @@ type Config struct {
 	// the built-in classification. The callback is used by the go/analysis
 	// frontend to import cross-package facts; see analyzer.PurityFact.
 	External func(*ssa.Function) (ExternalVerdict, bool) //exhaustruct:optional
+	// ImmutableGlobals lists package-level variables that are verified to be
+	// immutable after package initialization: they are never written and their
+	// address never escapes. Reads of these variables do not violate
+	// referential transparency and do not produce RReadGlobal. Writes to them
+	// are still reported as impure. The go/analysis frontend populates this
+	// from verified //purity:const declarations.
+	ImmutableGlobals map[*types.Var]struct{} //exhaustruct:optional
 }
 
 // ReasonCode identifies why a function was classified as Impure or Unknown.

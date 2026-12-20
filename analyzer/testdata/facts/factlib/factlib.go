@@ -58,3 +58,12 @@ func Provisional() int { // want `function Provisional is impure \(provisional\)
 	*p = 1
 	return *p
 }
+
+// Point is a simple value type for the immutable global fact test.
+type Point struct{ X int }
+
+// Origin is an exported immutable package-level variable. Its fact is reused
+// by factapp for pure reads and by factbad to reject writes and address-taking.
+//
+//purity:const
+var Origin = Point{X: 2} // want Origin:"1"
