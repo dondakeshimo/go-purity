@@ -2,6 +2,14 @@
 
 未 annotated の外部関数（SSA 本体を持たない関数）の純粋性は、allowlist（既知純粋）と denylist（非決定・I/O・並行・書込）で判定する。どちらにも無い関数は `UNKNOWN`（→ fail）。annotated 関数については、`go/analysis` の Fact が存在する場合に allowlist/denylist より優先される（[README.md](./README.md#パッケージ間解決facts)）。
 
+ユーザーは go-purity 本体を変更せずに allowlist/denylist を拡張できる。対象はパッケージパス（`example.com/repro/dep`）、関数（`example.com/other/pkg.Func`）、メソッド（`(example.com/other/pkg.T).Method` / `(*example.com/other/pkg.T).Method`）。メソッドのレシーバはポインタ記法の `*` の有無を区別せず照合する（Go では同一メソッド名の値レシーバとポインタレシーバを同時に宣言できないため）。
+
+- ライブラリ API: `purity.Config.Allow` / `purity.Config.Deny`
+- CLI: `-allow` / `-deny`（繰り返し指定可能）と `-config purity.yaml`
+- 設定ファイル: `allow:` / `deny:` に文字列リストを書く YAML サブセット（ブロック/インラインリスト、引用符、コメント対応）または JSON。未知キーや不正なエントリはエラーにする。
+
+ユーザーエントリ由来の判定であることを示すため、`Reason.UserConfig` を真とし、CLI の診断では `[user]` を付ける（allow で `PURE` になった呼び出しは診断自体が出ないため出力には現れない）。
+
 > 本リストは**初期値**であり、今後拡充する。`purity/external.go` の `initAllowlist`/`initDenylist` が実体。
 
 ## 判定順序
@@ -10,13 +18,19 @@
 2. `reflect` パッケージ → `IMPURE`（`RReflect`）
 3. cgo（`import "C"`）→ `IMPURE`（`RCgo`）
 4. 外部 verdict 解決フック（`Config.External`、`go/analysis` の Fact など）→ 返された verdict（`Provisional` を含む）
-5. allowlist（完全一致）→ `PURE`
-6. denylist（完全一致）→ `IMPURE`
-7. allowlist（パッケージ単位）→ `PURE`
-8. denylist（パッケージ単位）→ `IMPURE`
-9. それ以外 → `UNKNOWN`（`RExternalUnmodeled`）
+5. ユーザー allowlist（完全一致）→ `PURE`
+6. ユーザー denylist（完全一致）→ `IMPURE`（`Reason.UserConfig`）
+7. ユーザー allowlist（パッケージ単位）→ `PURE`
+8. ユーザー denylist（パッケージ単位）→ `IMPURE`（`Reason.UserConfig`）
+9. ビルトイン allowlist（完全一致）→ `PURE`
+10. ビルトイン denylist（完全一致）→ `IMPURE`
+11. ビルトイン allowlist（パッケージ単位）→ `PURE`
+12. ビルトイン denylist（パッケージ単位）→ `IMPURE`
+13. それ以外 → `UNKNOWN`（`RExternalUnmodeled`）
 
-外部 verdict 解決フックは allowlist/denylist より優先する。annotated 関数の Fact はパッケージ単位の粗いリストより精密であり、`IMPURE` の Fact を allowlist で `PURE` に上書きすると unsound になるため。フックが `ok=false` を返した場合のみ allowlist/denylist にフォールバックする。Fact が存在するが version/policy が不一致の場合は、フックが `ok=true` で `UNKNOWN` を返し、allowlist/denylist にはフォールバックしない。
+外部 verdict 解決フックはユーザー設定を含む allowlist/denylist より優先する。annotated 関数の Fact はパッケージ単位の粗いリストより精密であり、`IMPURE` の Fact を allowlist で `PURE` に上書きすると unsound になるため。フックが `ok=false` を返した場合のみ allowlist/denylist にフォールバックする。Fact が存在するが version/policy が不一致の場合は、フックが `ok=true` で `UNKNOWN` を返し、allowlist/denylist にはフォールバックしない。
+
+ユーザーエントリはビルトインより先に評価する。これにより、たとえばユーザー denylist で `strings.ToUpper` のようなビルトイン allowlist の関数を不純にでき、ユーザー allowlist で `fmt.Println` のようなビルトイン denylist の関数を純粋として扱える。ユーザー allowlist と denylist の両方に同じエントリがある場合は、上記の順序どおり allowlist が優先される。
 
 ## ビルトイン
 

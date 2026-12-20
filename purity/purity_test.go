@@ -607,3 +607,100 @@ func TestExternalVerdictInvalid(t *testing.T) {
 		t.Fatalf("reasons = %s, want exactly RCallsUnknown", formatReasons(&Result{Reasons: reasons}))
 	}
 }
+
+// --- Group 13: user-configured allowlist/denylist ---
+
+func checkWithConfig(t *testing.T, cfg Config, src, target string, want Verdict, wantCodes ...ReasonCode) *Result {
+	t.Helper()
+	prog, fns := testutil.Build(t, src, target)
+	rep, err := New(cfg).Analyze(prog, fns)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	res := rep.Results[fns[0]]
+	if res == nil {
+		t.Fatalf("no result for %q", target)
+	}
+	if res.Verdict != want {
+		t.Fatalf("verdict = %v, want %v\nreasons: %s", res.Verdict, want, formatReasons(res))
+	}
+	for _, code := range wantCodes {
+		if !hasCode(res, code) {
+			t.Errorf("missing reason %v in:\n%s", code, formatReasons(res))
+		}
+	}
+	return res
+}
+
+func TestUserConfig(t *testing.T) {
+	const adlerSrc = `package test
+import "hash/adler32"
+func f(b []byte) uint32 { return adler32.Checksum(b) }`
+	const stringsSrc = `package test
+import "strings"
+func f(s string) string { return strings.ToUpper(s) }`
+	const builderSrc = `package test
+import "strings"
+func f() string { var b strings.Builder; return b.String() }`
+
+	t.Run("allow package", func(t *testing.T) {
+		checkWithConfig(t, Config{Allow: []string{"hash/adler32"}}, adlerSrc, "f", Pure)
+	})
+	t.Run("allow function", func(t *testing.T) {
+		checkWithConfig(t, Config{Allow: []string{"hash/adler32.Checksum"}}, adlerSrc, "f", Pure)
+	})
+	t.Run("allow unrelated function does not apply", func(t *testing.T) {
+		src := `package test
+import "hash/adler32"
+func f() { _ = adler32.New() }`
+		checkWithConfig(t, Config{Allow: []string{"hash/adler32.Checksum"}}, src, "f", Unknown, RExternalUnmodeled)
+	})
+	t.Run("allow overrides built-in deny", func(t *testing.T) {
+		src := `package test
+import "fmt"
+func f() { fmt.Println("x") }`
+		checkWithConfig(t, Config{Allow: []string{"fmt.Println"}}, src, "f", Pure)
+	})
+	t.Run("deny overrides built-in exact allow", func(t *testing.T) {
+		res := checkWithConfig(t, Config{Deny: []string{"strings.ToUpper"}}, stringsSrc, "f", Impure, RCallsImpure)
+		if len(res.Reasons) == 0 || !res.Reasons[0].UserConfig {
+			t.Fatalf("expected UserConfig reason, got %+v", res.Reasons)
+		}
+	})
+	t.Run("deny overrides built-in package allow", func(t *testing.T) {
+		src := `package test
+import "math"
+func f(x float64) float64 { return math.Sqrt(x) }`
+		res := checkWithConfig(t, Config{Deny: []string{"math"}}, src, "f", Impure, RCallsImpure)
+		if len(res.Reasons) == 0 || !res.Reasons[0].UserConfig {
+			t.Fatalf("expected UserConfig reason, got %+v", res.Reasons)
+		}
+	})
+	t.Run("allow method without pointer marker", func(t *testing.T) {
+		checkWithConfig(t, Config{Allow: []string{"(strings.Builder).String"}}, builderSrc, "f", Pure)
+	})
+	t.Run("allow method with pointer marker", func(t *testing.T) {
+		checkWithConfig(t, Config{Allow: []string{"(*strings.Builder).String"}}, builderSrc, "f", Pure)
+	})
+	t.Run("deny method", func(t *testing.T) {
+		res := checkWithConfig(t, Config{Deny: []string{"(*strings.Builder).String"}}, builderSrc, "f", Impure, RCallsImpure)
+		if len(res.Reasons) == 0 || !res.Reasons[0].UserConfig {
+			t.Fatalf("expected UserConfig reason, got %+v", res.Reasons)
+		}
+	})
+	t.Run("user entries stay behind facts hook", func(t *testing.T) {
+		hook := func(fn *ssa.Function) (ExternalVerdict, bool) {
+			if fullName(fn) == "strings.ToUpper" {
+				return ExternalVerdict{Verdict: Impure}, true
+			}
+			return ExternalVerdict{Verdict: Unknown}, false
+		}
+		res := checkWithConfig(t, Config{
+			External: hook,
+			Allow:    []string{"strings.ToUpper"},
+		}, stringsSrc, "f", Impure, RCallsImpure)
+		if len(res.Reasons) > 0 && res.Reasons[0].UserConfig {
+			t.Fatalf("fact hook result must not be marked UserConfig: %+v", res.Reasons)
+		}
+	})
+}

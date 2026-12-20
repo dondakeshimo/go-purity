@@ -49,6 +49,10 @@ func New() *analysis.Analyzer {
 		FactTypes:        []analysis.Fact{new(PurityFact)},
 	}
 	a.Flags.Bool("strict", false, "use the strict read policy (reads through pointer, slice, or map arguments are impure)")
+	a.Flags.String("config", "", "path to a YAML allow/deny config file")
+	var allow, deny stringListFlag
+	a.Flags.Var(&allow, "allow", "add a package, function, or method to the allowlist (repeatable)")
+	a.Flags.Var(&deny, "deny", "add a package, function, or method to the denylist (repeatable)")
 	return a
 }
 
@@ -62,6 +66,10 @@ type target struct {
 }
 
 func run(pass *analysis.Pass) (any, error) {
+	allow, deny, err := userAllowDeny(pass.Analyzer)
+	if err != nil {
+		return nil, err
+	}
 	targets, err := collectTargets(pass)
 	if err != nil {
 		return nil, err
@@ -75,7 +83,12 @@ func run(pass *analysis.Pass) (any, error) {
 		funcs = append(funcs, t.fn)
 	}
 
-	cfg := purity.Config{ReadPolicy: purity.ReadWeak, OpenWorld: true}
+	cfg := purity.Config{
+		ReadPolicy: purity.ReadWeak,
+		OpenWorld:  true,
+		Allow:      allow,
+		Deny:       deny,
+	}
 	if strictEnabled(pass.Analyzer) {
 		cfg.ReadPolicy = purity.ReadStrict
 	}
@@ -163,6 +176,31 @@ func strictEnabled(a *analysis.Analyzer) bool {
 	return f != nil && f.Value.String() == "true"
 }
 
+// userAllowDeny merges the -config file with repeatable -allow/-deny flags.
+func userAllowDeny(a *analysis.Analyzer) ([]string, []string, error) {
+	configPath := ""
+	if f := a.Flags.Lookup("config"); f != nil {
+		configPath = f.Value.String()
+	}
+	cfg, err := loadUserConfig(configPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	allow := append([]string(nil), cfg.Allow...)
+	deny := append([]string(nil), cfg.Deny...)
+	if f := a.Flags.Lookup("allow"); f != nil {
+		if list, ok := f.Value.(*stringListFlag); ok {
+			allow = append(allow, (*list)...)
+		}
+	}
+	if f := a.Flags.Lookup("deny"); f != nil {
+		if list, ok := f.Value.(*stringListFlag); ok {
+			deny = append(deny, (*list)...)
+		}
+	}
+	return allow, deny, nil
+}
+
 func diagnosticMessage(name string, res *purity.Result) string {
 	verdict := res.Verdict.String()
 	if res.Verdict == purity.Unknown {
@@ -198,6 +236,9 @@ func formatReason(r purity.Reason) string {
 	}
 	if r.Provisional {
 		b.WriteString(" [provisional]")
+	}
+	if r.UserConfig {
+		b.WriteString(" [user]")
 	}
 	return b.String()
 }

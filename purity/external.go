@@ -3,14 +3,20 @@ package purity
 import (
 	"strings"
 
+	"go/types"
+
 	"golang.org/x/tools/go/ssa"
 )
 
-// fullName returns a human-readable qualified name for an SSA function.
-// Methods are not uniquely qualified in this minimal form; the caller relies
-// on package-level allowlist/denylist for those.
+// fullName returns the canonical qualified name for an SSA function. For a
+// function this is "pkg.Func"; for a method it is "(pkg.T).Method" or
+// "(*pkg.T).Method", matching (*types.Func).FullName. Generic instances are
+// normalized to their origin declaration.
 func fullName(fn *ssa.Function) string {
 	if obj := fn.Object(); obj != nil {
+		if f, ok := obj.(*types.Func); ok {
+			return f.Origin().FullName()
+		}
 		if p := obj.Pkg(); p != nil {
 			return p.Path() + "." + obj.Name()
 		}
@@ -21,6 +27,42 @@ func fullName(fn *ssa.Function) string {
 		pkg = fn.Pkg.Pkg.Path()
 	}
 	return pkg + "." + fn.Name()
+}
+
+// normalizeSymbol removes the pointer marker from a method receiver so that
+// "(pkg.T).M" and "(*pkg.T).M" identify the same declared method. Go forbids
+// declaring both a value and a pointer method with the same name, so this does
+// not merge distinct methods.
+func normalizeSymbol(name string) string {
+	if strings.HasPrefix(name, "(*") {
+		return "(" + name[2:]
+	}
+	return name
+}
+
+// addUserEntries splits user-supplied names into exact-symbol and package
+// matches. A name beginning with "(" is a method; a final path element with a
+// dot is treated as an exact symbol but is also kept as a package path because
+// import paths such as gopkg.in/yaml.v3 have a dotted final element.
+func addUserEntries(exact, pkg map[string]struct{}, entries []string) {
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.HasPrefix(entry, "(") {
+			exact[normalizeSymbol(entry)] = struct{}{}
+			continue
+		}
+		last := entry
+		if i := strings.LastIndexByte(last, '/'); i >= 0 {
+			last = last[i+1:]
+		}
+		if strings.Contains(last, ".") {
+			exact[normalizeSymbol(entry)] = struct{}{}
+		}
+		pkg[entry] = struct{}{}
+	}
 }
 
 // classifyExternal classifies a function with no SSA body (external package
@@ -50,10 +92,27 @@ func (a *Analyzer) classifyExternal(fn *ssa.Function) (Verdict, []Reason) {
 	}
 
 	name := fullName(fn)
-	if _, ok := a.allowExact[name]; ok {
+	symbol := normalizeSymbol(name)
+	// User entries take precedence over the built-in tables, but still come
+	// after External (facts) above. The internal order mirrors the built-in
+	// allowlist/denylist order: exact allow, exact deny, package allow,
+	// package deny.
+	if _, ok := a.userAllowExact[symbol]; ok {
 		return Pure, nil
 	}
-	if _, ok := a.denyExact[name]; ok {
+	if _, ok := a.userDenyExact[symbol]; ok {
+		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn, UserConfig: true}}
+	}
+	if _, ok := a.userAllowPkg[pkgPath]; ok {
+		return Pure, nil
+	}
+	if _, ok := a.userDenyPkg[pkgPath]; ok {
+		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn, UserConfig: true}}
+	}
+	if _, ok := a.allowExact[symbol]; ok {
+		return Pure, nil
+	}
+	if _, ok := a.denyExact[symbol]; ok {
 		return Impure, []Reason{{Code: RCallsImpure, Detail: name, Callee: fn}}
 	}
 	if _, ok := a.allowPkg[pkgPath]; ok {

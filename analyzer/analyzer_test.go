@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/gob"
 	"go/types"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -36,6 +37,78 @@ func TestAnalyzerFacts(t *testing.T) {
 	// as gosec that load each directory directly.
 	dir := filepath.Join(analysistest.TestData(), "facts")
 	analysistest.Run(t, dir, New(), "./factlib", "./factapp")
+}
+
+func TestAnalyzerUserAllowPackage(t *testing.T) {
+	a := New()
+	if err := a.Flags.Set("allow", "purityfacts/dep"); err != nil {
+		t.Fatalf("set allow flag: %v", err)
+	}
+	dir := filepath.Join(analysistest.TestData(), "facts")
+	analysistest.Run(t, dir, a, "./repro")
+}
+
+func TestAnalyzerUserAllowFunction(t *testing.T) {
+	a := New()
+	if err := a.Flags.Set("allow", "purityfacts/dep.Add"); err != nil {
+		t.Fatalf("set allow flag: %v", err)
+	}
+	dir := filepath.Join(analysistest.TestData(), "facts")
+	analysistest.Run(t, dir, a, "./allowfunc")
+}
+
+func TestAnalyzerUserAllowMethod(t *testing.T) {
+	a := New()
+	if err := a.Flags.Set("allow", "(purityfacts/dep.Calc).Add"); err != nil {
+		t.Fatalf("set allow flag: %v", err)
+	}
+	if err := a.Flags.Set("allow", "(*purityfacts/dep.Calc).Mul"); err != nil {
+		t.Fatalf("set allow flag: %v", err)
+	}
+	dir := filepath.Join(analysistest.TestData(), "facts")
+	analysistest.Run(t, dir, a, "./allowmethod")
+}
+
+func TestAnalyzerUserDeny(t *testing.T) {
+	a := New()
+	if err := a.Flags.Set("deny", "strings.ToUpper"); err != nil {
+		t.Fatalf("set deny flag: %v", err)
+	}
+	dir := filepath.Join(analysistest.TestData(), "facts")
+	analysistest.Run(t, dir, a, "./denyapp")
+}
+
+func TestAnalyzerUserConfigFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "purity.yaml")
+	cfg := `# user allow/deny extensions
+allow:
+  - purityfacts/dep.Add
+deny:
+  - strings.ToUpper
+`
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	a := New()
+	if err := a.Flags.Set("config", path); err != nil {
+		t.Fatalf("set config flag: %v", err)
+	}
+	if err := a.Flags.Set("allow", "purityfacts/dep.Mul"); err != nil {
+		t.Fatalf("set allow flag: %v", err)
+	}
+	dir := filepath.Join(analysistest.TestData(), "facts")
+	analysistest.Run(t, dir, a, "./configapp")
+}
+
+func TestAnalyzerUserConfigBehindFacts(t *testing.T) {
+	a := New()
+	for _, entry := range []string{"purityfacts/factlib.Impure", "purityfacts/factlib.Unknown"} {
+		if err := a.Flags.Set("allow", entry); err != nil {
+			t.Fatalf("set allow flag: %v", err)
+		}
+	}
+	dir := filepath.Join(analysistest.TestData(), "facts")
+	analysistest.Run(t, dir, a, "./factlib", "./factapp")
 }
 
 func TestPurityFactGob(t *testing.T) {
