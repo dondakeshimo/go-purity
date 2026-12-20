@@ -303,11 +303,11 @@ import "fmt"
 func f() { fmt.Println("x") }`
 		check(t, src, "f", Impure, RCallsImpure)
 	})
-	t.Run("TC-S04b fmt.Sprintf denylist", func(t *testing.T) {
+	t.Run("TC-S04b fmt.Sprintf allowlist", func(t *testing.T) {
 		src := `package test
 import "fmt"
 func f(x int) string { return fmt.Sprintf("%d", x) }`
-		check(t, src, "f", Impure, RCallsImpure)
+		check(t, src, "f", Pure)
 	})
 	t.Run("TC-S05 time.Now denylist", func(t *testing.T) {
 		src := `package test
@@ -338,6 +338,229 @@ func f() { var mu sync.Mutex; mu.Lock() }`
 import "hash/adler32"
 func f(b []byte) uint32 { return adler32.Checksum(b) }`
 		check(t, src, "f", Unknown, RExternalUnmodeled)
+	})
+}
+
+// --- Group 7b: modeling stdlib errors/fmt/maps/slices ---
+
+func TestStdlibModels(t *testing.T) {
+	t.Run("errors.New", func(t *testing.T) {
+		src := `package test
+import "errors"
+func f(n int) error {
+	if n < 0 {
+		return errors.New("negative")
+	}
+	return nil
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("errors Is Unwrap Join", func(t *testing.T) {
+		src := `package test
+import "errors"
+func f(a, b error) error {
+	if errors.Is(a, b) {
+		return errors.Unwrap(a)
+	}
+	return errors.Join(a, b)
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("errors.As local target", func(t *testing.T) {
+		src := `package test
+import "errors"
+type MyErr struct{}
+func (*MyErr) Error() string { return "x" }
+func f(err error) bool {
+	var target *MyErr
+	return errors.As(err, &target)
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("errors.As parameter target", func(t *testing.T) {
+		src := `package test
+import "errors"
+func f(err error, target any) bool {
+	return errors.As(err, target)
+}`
+		check(t, src, "f", Impure, RCallsImpure)
+	})
+	t.Run("fmt formatting functions", func(t *testing.T) {
+		src := `package test
+import "fmt"
+func f(x int) (string, error) {
+	return fmt.Sprintf("%d", x) + fmt.Sprint(x) + fmt.Sprintln(x), fmt.Errorf("bad: %d", x)
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("fmt.Println remains denylisted", func(t *testing.T) {
+		src := `package test
+import "fmt"
+func f(x int) { fmt.Println(x) }`
+		check(t, src, "f", Impure, RCallsImpure)
+	})
+	t.Run("maps.Clone write is local", func(t *testing.T) {
+		src := `package test
+import "maps"
+func f(m map[string]int, k int) map[string]int {
+	ret := maps.Clone(m)
+	ret["x"] = k
+	return ret
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("maps.Collect write is local", func(t *testing.T) {
+		src := `package test
+import "maps"
+func f(m map[string]int) map[string]int {
+	ret := maps.Collect(maps.All(m))
+	ret["x"] = 1
+	return ret
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("maps.Keys with slices.Sorted", func(t *testing.T) {
+		src := `package test
+import (
+	"maps"
+	"slices"
+)
+func f(m map[string]int) []string {
+	return slices.Sorted(maps.Keys(m))
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("maps.Values with slices.Collect", func(t *testing.T) {
+		src := `package test
+import (
+	"maps"
+	"slices"
+)
+func f(m map[string]int) []int {
+	return slices.Collect(maps.Values(m))
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("maps.Equal", func(t *testing.T) {
+		src := `package test
+import "maps"
+func f(a, b map[string]int) bool { return maps.Equal(a, b) }`
+		check(t, src, "f", Pure)
+	})
+	t.Run("maps.Copy local destination", func(t *testing.T) {
+		src := `package test
+import "maps"
+func f(src map[string]int) map[string]int {
+	dst := maps.Clone(src)
+	maps.Copy(dst, src)
+	return dst
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("maps.Copy parameter destination", func(t *testing.T) {
+		src := `package test
+import "maps"
+func f(dst, src map[string]int) { maps.Copy(dst, src) }`
+		check(t, src, "f", Impure, RCallsImpure)
+	})
+	t.Run("maps.DeleteFunc local destination", func(t *testing.T) {
+		src := `package test
+import "maps"
+func f(src map[string]int) map[string]int {
+	dst := maps.Clone(src)
+	maps.DeleteFunc(dst, func(k string, v int) bool { return len(k) == 0 })
+	return dst
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("maps.DeleteFunc parameter destination", func(t *testing.T) {
+		src := `package test
+import "maps"
+func f(m map[string]int) {
+	maps.DeleteFunc(m, func(k string, v int) bool { return v == 0 })
+}`
+		check(t, src, "f", Impure, RCallsImpure)
+	})
+	t.Run("slices.Clone write is local", func(t *testing.T) {
+		src := `package test
+import "slices"
+func f(xs []int) []int {
+	out := slices.Clone(xs)
+	out[0] = 1
+	return out
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("slices read-only helpers", func(t *testing.T) {
+		src := `package test
+import "slices"
+func f(xs []int) bool {
+	return slices.Contains(xs, 1) && slices.Index(xs, 2) < 0 && slices.IsSorted(xs)
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("slices.Sorted and Repeat", func(t *testing.T) {
+		src := `package test
+import "slices"
+func f(xs []int) []int {
+	a := slices.Sorted(slices.Values(xs))
+	b := slices.Repeat(a, 2)
+	b[0] = 1
+	return slices.Concat(a, b)
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("slices local in-place chain", func(t *testing.T) {
+		src := `package test
+import "slices"
+func f(xs []int) []int {
+	out := slices.Clone(xs)
+	slices.Sort(out)
+	slices.Reverse(out)
+	out = slices.Insert(out, 0, 1)
+	out = slices.Compact(out)
+	out[0] = 2
+	return out
+}`
+		check(t, src, "f", Pure)
+	})
+	t.Run("slices.Sort parameter is impure", func(t *testing.T) {
+		src := `package test
+import "slices"
+func f(xs []int) { slices.Sort(xs) }`
+		check(t, src, "f", Impure, RCallsImpure)
+	})
+	t.Run("slices.Reverse parameter is impure", func(t *testing.T) {
+		src := `package test
+import "slices"
+func f(xs []int) { slices.Reverse(xs) }`
+		check(t, src, "f", Impure, RCallsImpure)
+	})
+	t.Run("slices.Insert parameter is impure", func(t *testing.T) {
+		src := `package test
+import "slices"
+func f(xs []int) []int { return slices.Insert(xs, 0, 1) }`
+		check(t, src, "f", Impure, RCallsImpure)
+	})
+	t.Run("slices.Grow parameter is impure", func(t *testing.T) {
+		src := `package test
+import "slices"
+func f(xs []int) []int { return slices.Grow(xs, 1) }`
+		check(t, src, "f", Impure, RCallsImpure)
+	})
+	t.Run("slices.Sort call result is provisional", func(t *testing.T) {
+		src := `package test
+import "slices"
+func mk() []int { return make([]int, 2) }
+func f() []int {
+	xs := mk()
+	slices.Sort(xs)
+	return xs
+}`
+		res := check(t, src, "f", Impure, RCallsImpure)
+		if !res.Provisional {
+			t.Errorf("expected Provisional=true, got false")
+		}
 	})
 }
 

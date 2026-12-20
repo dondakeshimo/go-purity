@@ -39,7 +39,10 @@
 | パッケージ変数（`Global`） | `IMPURE` |
 | 参照型引数（ポインタ先・スライス要素・マップ要素） | `IMPURE` |
 | 関数内ローカル割当（`Alloc`/`MakeSlice`/`MakeMap`） | `PURE` |
-| 分類不能（呼び出し戻り値等） | `IMPURE`（`Provisional` フラグ付与） |
+| 既知の新規割当関数の戻り値（`maps.Clone`/`slices.Clone` 等） | `PURE` |
+| 分類不能（未モデル化の呼び出し戻り値等） | `IMPURE`（`Provisional` フラグ付与） |
+
+標準ライブラリのインプレース関数（`slices.Sort`/`maps.Copy` 等）は書き込み先引数の根で判定し、ローカル宛てのときだけ `PURE` とする。詳しくは [aliasing.md](./aliasing.md) と [allowlist.md](./allowlist.md) を参照。
 
 ## パッケージ間解決（Facts）
 

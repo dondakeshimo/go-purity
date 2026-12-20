@@ -17,6 +17,10 @@ func TestAnalyzer(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), Analyzer, "a")
 }
 
+func TestAnalyzerStdlib(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), New(), "stdlib")
+}
+
 func TestAnalyzerWeak(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), New(), "weak")
 }

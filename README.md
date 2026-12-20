@@ -34,7 +34,7 @@ module version.)
 
 ## Status
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-20
 
 | Component | Status |
 |---|---|
@@ -44,6 +44,13 @@ module version.)
 | CLI (via `singlechecker`) | ✅ Implemented |
 | Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls |
 | Escape analysis (phase 2) | 🔜 Roadmap |
+
+The built-in allowlist covers pure standard-library helpers including `errors`,
+`fmt` formatting (`Sprintf`, `Errorf`, ...), `maps`, and `slices`. In-place
+helpers such as `slices.Sort` and `maps.Copy` are pure only when the destination
+is local, and fresh-allocation results such as `maps.Clone` are treated as local
+allocations. See [`docs/purity-spec/allowlist.md`](./docs/purity-spec/allowlist.md)
+and [`docs/purity-spec/aliasing.md`](./docs/purity-spec/aliasing.md).
 
 ### Core library
 

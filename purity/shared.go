@@ -40,11 +40,11 @@ func isUnsafePointer(t types.Type) bool {
 // rootOf walks an SSA value back to a coarse origin: a global, a parameter, a
 // local allocation, or something else. It is used only for reporting and for
 // the "provisional" flag; correctness of the verdict does not depend on it.
-func rootOf(v ssa.Value) rootKind {
-	return rootOfSeen(v, map[*ssa.Phi]bool{})
+func (a *Analyzer) rootOf(v ssa.Value) rootKind {
+	return a.rootOfSeen(v, map[*ssa.Phi]bool{})
 }
 
-func rootOfSeen(v ssa.Value, seen map[*ssa.Phi]bool) rootKind {
+func (a *Analyzer) rootOfSeen(v ssa.Value, seen map[*ssa.Phi]bool) rootKind {
 	switch x := v.(type) {
 	case *ssa.Global:
 		return rootGlobal
@@ -60,54 +60,67 @@ func rootOfSeen(v ssa.Value, seen map[*ssa.Phi]bool) rootKind {
 		// This lets appends to a locally allocated slice inside a loop resolve
 		// to rootLocal through the loop phi.
 		if b, ok := x.Call.Value.(*ssa.Builtin); ok && b.Name() == "append" && len(x.Call.Args) > 0 {
-			return rootOfSeen(x.Call.Args[0], seen)
+			return a.rootOfSeen(x.Call.Args[0], seen)
+		}
+		if callee := x.Call.StaticCallee(); callee != nil {
+			name := fullName(callee)
+			if _, ok := a.allocExact[name]; ok {
+				return rootLocal
+			}
+			if _, ok := a.aliasExact[name]; ok && len(x.Call.Args) > 0 {
+				return a.rootOfSeen(x.Call.Args[0], seen)
+			}
 		}
 		return rootOther
 	case *ssa.FieldAddr:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.IndexAddr:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.Field:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.Index:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.Lookup:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.Slice:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.UnOp:
 		if x.Op == token.MUL {
-			return rootOfSeen(x.X, seen)
+			return a.rootOfSeen(x.X, seen)
 		}
 		return rootOther
 	case *ssa.Convert:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.ChangeType:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
+	case *ssa.ChangeInterface:
+		return a.rootOfSeen(x.X, seen)
+	case *ssa.MakeInterface:
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.Extract:
-		return rootOfSeen(x.Tuple, seen)
+		return a.rootOfSeen(x.Tuple, seen)
 	case *ssa.Range:
-		return rootOfSeen(x.X, seen)
+		return a.rootOfSeen(x.X, seen)
 	case *ssa.Next:
-		return rootOfSeen(x.Iter, seen)
+		return a.rootOfSeen(x.Iter, seen)
 	case *ssa.Phi:
 		if seen[x] {
 			return rootLocal
 		}
 		seen[x] = true
-		return rootOfPhi(x, seen)
+		return a.rootOfPhi(x, seen)
 	default:
 		return rootOther
 	}
 }
 
-func rootOfPhi(p *ssa.Phi, seen map[*ssa.Phi]bool) rootKind {
+func (a *Analyzer) rootOfPhi(p *ssa.Phi, seen map[*ssa.Phi]bool) rootKind {
 	if len(p.Edges) == 0 {
 		return rootOther
 	}
-	r := rootOfSeen(p.Edges[0], seen)
+	r := a.rootOfSeen(p.Edges[0], seen)
 	for _, e := range p.Edges[1:] {
-		r = mergeRoot(r, rootOfSeen(e, seen))
+		r = mergeRoot(r, a.rootOfSeen(e, seen))
 	}
 	return r
 }
