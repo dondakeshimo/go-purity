@@ -46,7 +46,7 @@ func New() *analysis.Analyzer {
 		RunDespiteErrors: false,
 		Requires:         []*analysis.Analyzer{buildssa.Analyzer},
 		ResultType:       nil,
-		FactTypes:        []analysis.Fact{new(PurityFact)},
+		FactTypes:        []analysis.Fact{new(PurityFact), new(ImmutableGlobalFact)},
 	}
 	a.Flags.Bool("strict", false, "use the strict read policy (reads through pointer, slice, or map arguments are impure)")
 	return a
@@ -66,6 +66,14 @@ func run(pass *analysis.Pass) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	pkgFuncs := packageFunctions(pass)
+	immutable := verifyConstVars(pass, pkgFuncs)
+	importedImmutable := collectImportedImmutableGlobals(pass, pkgFuncs)
+	reportImportedImmutableGlobalUses(pass, pkgFuncs, importedImmutable)
+	for obj := range importedImmutable {
+		immutable[obj] = struct{}{}
+	}
 	if len(targets) == 0 {
 		return nil, nil
 	}
@@ -80,6 +88,7 @@ func run(pass *analysis.Pass) (any, error) {
 		cfg.ReadPolicy = purity.ReadStrict
 	}
 	cfg.External = externalFactResolver(pass, cfg.ReadPolicy)
+	cfg.ImmutableGlobals = immutable
 	report, err := purity.New(cfg).Analyze(ssaPkg(pass).Pkg.Prog, funcs)
 	if err != nil {
 		return nil, err

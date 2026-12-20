@@ -17,6 +17,10 @@ func TestAnalyzer(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), Analyzer, "a")
 }
 
+func TestAnalyzerImmutable(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), New(), "immutable")
+}
+
 func TestAnalyzerWeak(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), New(), "weak")
 }
@@ -35,7 +39,7 @@ func TestAnalyzerFacts(t *testing.T) {
 	// a nested module so the cross-package import also resolves for tools such
 	// as gosec that load each directory directly.
 	dir := filepath.Join(analysistest.TestData(), "facts")
-	analysistest.Run(t, dir, New(), "./factlib", "./factapp")
+	analysistest.Run(t, dir, New(), "./factlib", "./factapp", "./factbad")
 }
 
 func TestPurityFactGob(t *testing.T) {
@@ -50,6 +54,32 @@ func TestPurityFactGob(t *testing.T) {
 	}
 	if got != *want {
 		t.Fatalf("decoded fact = %+v, want %+v", got, *want)
+	}
+}
+
+func TestImmutableGlobalFactGob(t *testing.T) {
+	want := &ImmutableGlobalFact{Version: immutableFactVersion}
+	var buf bytes.Buffer
+	if err := gob.NewEncoder(&buf).Encode(want); err != nil {
+		t.Fatalf("encode fact: %v", err)
+	}
+	var got ImmutableGlobalFact
+	if err := gob.NewDecoder(&buf).Decode(&got); err != nil {
+		t.Fatalf("decode fact: %v", err)
+	}
+	if got != *want {
+		t.Fatalf("decoded fact = %+v, want %+v", got, *want)
+	}
+	if !want.usable() {
+		t.Error("current fact version should be usable")
+	}
+	stale := &ImmutableGlobalFact{Version: immutableFactVersion + 1}
+	if stale.usable() {
+		t.Error("a stale fact version must not be usable")
+	}
+	var nilFact *ImmutableGlobalFact
+	if nilFact.usable() {
+		t.Error("a nil fact must not be usable")
 	}
 }
 

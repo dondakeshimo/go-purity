@@ -79,3 +79,10 @@ func CallsGeneric(x int) int { // want CallsGeneric:"pure 0 2"
 func CallsProvisional() int { // want `function CallsProvisional is impure \(provisional\): RCallsImpure \(purityfacts/factlib\.Provisional\).*\[provisional\]` CallsProvisional:"impure 0 2 true"
 	return factlib.Provisional()
 }
+
+// ReadsImmutable reads a verified immutable variable imported from factlib.
+//
+//purity:pure
+func ReadsImmutable() int { // want ReadsImmutable:"pure 0 2"
+	return factlib.Origin.X
+}

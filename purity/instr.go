@@ -39,16 +39,17 @@ func (fi *funcInfo) addReason(r Reason) {
 // It enqueues the in-program callees it discovers.
 func (a *Analyzer) analyzeFunc(fn *ssa.Function, cg *callgraph.Graph, prog *ssa.Program, enqueue func(*ssa.Function)) *funcInfo {
 	si := newSharedInfo(fn)
+	grc := newGlobalReadClassifier(a.isImmutableGlobal)
 	info := &funcInfo{fn: fn}
 	for _, blk := range fn.Blocks {
 		for _, instr := range blk.Instrs {
-			a.instructionReasons(instr, si, cg, prog, info, enqueue)
+			a.instructionReasons(instr, si, grc, cg, prog, info, enqueue)
 		}
 	}
 	return info
 }
 
-func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg *callgraph.Graph, prog *ssa.Program, info *funcInfo, enqueue func(*ssa.Function)) {
+func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, grc *globalReadClassifier, cg *callgraph.Graph, prog *ssa.Program, info *funcInfo, enqueue func(*ssa.Function)) {
 	pos := prog.Fset.Position(instr.Pos())
 
 	// Global reads: any value-use of a package-level variable is a read of
@@ -61,6 +62,9 @@ func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg 
 			continue
 		}
 		if rootOf(*op) == rootGlobal {
+			if grc.isPureRead(instr, idx, *op) {
+				continue
+			}
 			info.addReason(Reason{Code: RReadGlobal, Pos: pos, Detail: (*op).Name()})
 		}
 	}
@@ -116,26 +120,34 @@ func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg 
 	case *ssa.UnOp:
 		switch ins.Op {
 		case token.MUL:
-			if code, ok := a.readRefReason(ins.X, si); ok {
-				info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+			if !grc.isPureRead(ins, 0, ins.X) {
+				if code, ok := a.readRefReason(ins.X, si); ok {
+					info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+				}
 			}
 		case token.ARROW:
 			info.addReason(Reason{Code: RRecv, Pos: pos, Detail: ins.X.Name()})
 		}
 
 	case *ssa.Field:
-		if code, ok := a.readRefReason(ins.X, si); ok {
-			info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+		if !grc.isPureRead(ins, 0, ins.X) {
+			if code, ok := a.readRefReason(ins.X, si); ok {
+				info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+			}
 		}
 
 	case *ssa.Index:
-		if code, ok := a.readRefReason(ins.X, si); ok {
-			info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+		if !grc.isPureRead(ins, 0, ins.X) {
+			if code, ok := a.readRefReason(ins.X, si); ok {
+				info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+			}
 		}
 
 	case *ssa.Lookup:
-		if code, ok := a.readRefReason(ins.X, si); ok {
-			info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+		if !grc.isPureRead(ins, 0, ins.X) {
+			if code, ok := a.readRefReason(ins.X, si); ok {
+				info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+			}
 		}
 
 	case *ssa.Range:
@@ -145,8 +157,10 @@ func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg 
 		case rangeChan:
 			info.addReason(Reason{Code: RRecv, Pos: pos, Detail: ins.X.Name()})
 		case rangeOther:
-			if code, ok := a.readRefReason(ins.X, si); ok {
-				info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+			if !grc.isPureRead(ins, 0, ins.X) {
+				if code, ok := a.readRefReason(ins.X, si); ok {
+					info.addReason(Reason{Code: code, Pos: pos, Detail: ins.X.Name()})
+				}
 			}
 		}
 
@@ -155,8 +169,10 @@ func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg 
 			info.addReason(Reason{Code: RRecv, Pos: pos})
 		} else if kind == rangeMap {
 			info.addReason(Reason{Code: RMapRange, Pos: pos})
-		} else if code, ok := a.readRefReason(ins.Iter, si); ok {
-			info.addReason(Reason{Code: code, Pos: pos})
+		} else if !grc.isPureRead(ins, 0, ins.Iter) {
+			if code, ok := a.readRefReason(ins.Iter, si); ok {
+				info.addReason(Reason{Code: code, Pos: pos})
+			}
 		}
 
 	case *ssa.Convert:
