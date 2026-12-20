@@ -92,3 +92,36 @@ var Receiver = Point{} // want `variable Receiver is declared //purity:const but
 func callPointerMethod() {
 	Receiver.pointerMethod()
 }
+
+// Taking the address of a //purity:const variable as a value passed to append
+// is an escape even though the destination slice does not escape.
+//
+//purity:const
+var AppendEscaped = Point{} // want `variable AppendEscaped is declared //purity:const but its address is taken at`
+
+func appendEscaped() []*Point {
+	var s []*Point
+	return append(s, &AppendEscaped)
+}
+
+// Reading len of an immutable slice reads only the slice header stored in the
+// variable.
+//
+//purity:const
+var Values = []int{1, 2, 3} // want Values:"1"
+
+//purity:pure
+func LenOfSlice() int { // want LenOfSlice:"pure 0 2"
+	return len(Values)
+}
+
+// len of an immutable map reads the map header through the reference and can
+// change when another alias mutates the map, so it stays RReadGlobal.
+//
+//purity:const
+var Registry = map[string]int{"a": 1} // want Registry:"1"
+
+//purity:pure
+func LenOfMap() int { // want `function LenOfMap is impure: RReadGlobal` LenOfMap:"impure 0 2"
+	return len(Registry)
+}

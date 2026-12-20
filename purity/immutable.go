@@ -491,6 +491,29 @@ func (c *globalReadClassifier) computePhi(p *ssa.Phi) globalReadInfo {
 	return out
 }
 
+// builtinReadsThroughReference reports whether instr is a builtin call that
+// inspects state reachable through a reference value rather than the value
+// itself. len of a map or channel reads the pointed-to header, which other
+// code can mutate through another alias, so it is not a pure read of an
+// immutable variable. len/cap of a slice only read the slice header, which is
+// stored in the variable itself.
+func builtinReadsThroughReference(instr ssa.Instruction, v ssa.Value) bool {
+	call, ok := instr.(*ssa.Call)
+	if !ok {
+		return false
+	}
+	b, ok := call.Call.Value.(*ssa.Builtin)
+	if !ok || (b.Name() != "len" && b.Name() != "cap") {
+		return false
+	}
+	switch types.Unalias(v.Type()).Underlying().(type) {
+	case *types.Map, *types.Chan:
+		return true
+	default:
+		return false
+	}
+}
+
 func isStringType(t types.Type) bool {
 	b, ok := t.Underlying().(*types.Basic)
 	return ok && b.Kind() == types.String
@@ -519,6 +542,9 @@ func (c *globalReadClassifier) isPureRead(instr ssa.Instruction, idx int, v ssa.
 	}
 	// The operand is a reference value read from the immutable variable.
 	// Using the reference value itself is safe; reading through it is not.
+	if builtinReadsThroughReference(instr, v) {
+		return false
+	}
 	switch ins := instr.(type) {
 	case *ssa.UnOp:
 		switch ins.Op {

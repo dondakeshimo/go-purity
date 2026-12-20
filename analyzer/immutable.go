@@ -286,25 +286,31 @@ func isSafeAddressUse(instr ssa.Instruction, idx int) bool {
 	case *ssa.UnOp:
 		return ins.Op == token.MUL && idx == 0
 	case *ssa.Call:
-		return isReadOrWriteBuiltin(ins.Call)
+		return isSafeBuiltinOperand(ins.Call, idx)
 	case *ssa.Defer:
-		return isReadOrWriteBuiltin(ins.Call)
+		return isSafeBuiltinOperand(ins.Call, idx)
 	case *ssa.Go:
-		return isReadOrWriteBuiltin(ins.Call)
+		return isSafeBuiltinOperand(ins.Call, idx)
 	default:
 		return false
 	}
 }
 
-func isReadOrWriteBuiltin(cc ssa.CallCommon) bool {
+// isSafeBuiltinOperand reports whether operand idx of a builtin call use (an
+// address of) a package variable without letting it escape. Call operands
+// start at index 1 (index 0 is the callee value), so the destination of
+// append/copy/clear/delete is operand 1; addresses passed as source or
+// appended values do escape and must be rejected.
+func isSafeBuiltinOperand(cc ssa.CallCommon, idx int) bool {
 	b, ok := cc.Value.(*ssa.Builtin)
 	if !ok {
 		return false
 	}
 	switch b.Name() {
-	case "len", "cap", "min", "max", "complex", "real", "imag",
-		"append", "copy", "clear", "delete":
+	case "len", "cap", "min", "max", "complex", "real", "imag":
 		return true
+	case "append", "copy", "clear", "delete":
+		return idx == 1
 	default:
 		return false
 	}

@@ -119,7 +119,10 @@ or address-taking of it from another package are reported.
 Reading through a reference value stored in an immutable variable (dereferencing
 an immutable pointer, indexing an immutable slice or map, ranging over it) is
 not treated as pure, because the referenced contents remain mutable. Comparing
-an immutable pointer value or reading `len` of an immutable slice is pure.
+an immutable pointer value or reading `len` of an immutable slice is pure
+(the slice header lives in the variable). `len` of an immutable map or channel
+stays impure (`RReadGlobal`) because it reads state reachable through the
+reference.
 
 The directive applies to a `var` declaration; when placed above a `var (...)`
 block it applies to every spec in the block. It is opt-in: unannotated
