@@ -1,9 +1,9 @@
 // Package analyzer provides the go/analysis frontend for go-purity.
 //
 // The analyzer only checks functions annotated with the
-// "//purity:pure" directive. A function that the purity core cannot
-// prove pure is reported as a diagnostic; functions without the directive
-// are ignored.
+// "//purity:pure" directive (optionally with "allow=panic"). A function that
+// the purity core cannot prove pure is reported as a diagnostic; functions
+// without the directive are ignored.
 package analyzer
 
 import (
@@ -49,6 +49,7 @@ func New() *analysis.Analyzer {
 		FactTypes:        []analysis.Fact{new(PurityFact)},
 	}
 	a.Flags.Bool("strict", false, "use the strict read policy (reads through pointer, slice, or map arguments are impure)")
+	a.Flags.Bool("allow-panic", false, "treat panic as non-observable for purity (recover remains impure)")
 	return a
 }
 
@@ -56,9 +57,10 @@ func New() *analysis.Analyzer {
 var Analyzer = New()
 
 type target struct {
-	decl *ast.FuncDecl
-	obj  *types.Func
-	fn   *ssa.Function
+	decl       *ast.FuncDecl
+	obj        *types.Func
+	fn         *ssa.Function
+	allowPanic bool
 }
 
 func run(pass *analysis.Pass) (any, error) {
@@ -79,7 +81,27 @@ func run(pass *analysis.Pass) (any, error) {
 	if strictEnabled(pass.Analyzer) {
 		cfg.ReadPolicy = purity.ReadStrict
 	}
-	cfg.External = externalFactResolver(pass, cfg.ReadPolicy)
+	allowPanicFlag := allowPanicEnabled(pass.Analyzer)
+	cfg.AllowPanic = allowPanicFlag
+	allowPanicFuncs := map[*ssa.Function]bool{}
+	for _, t := range targets {
+		if t.allowPanic {
+			allowPanicFuncs[t.fn] = true
+		}
+	}
+	if len(allowPanicFuncs) > 0 {
+		cfg.AllowPanicFor = func(fn *ssa.Function) bool {
+			// A directive on a declaration also covers closures nested in its
+			// body, whose panic still leaves through the annotated function.
+			for f := fn; f != nil; f = f.Parent() {
+				if allowPanicFuncs[f] {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	cfg.External = externalFactResolver(pass, cfg.ReadPolicy, allowPanicFlag)
 	report, err := purity.New(cfg).Analyze(ssaPkg(pass).Pkg.Prog, funcs)
 	if err != nil {
 		return nil, err
@@ -96,6 +118,7 @@ func run(pass *analysis.Pass) (any, error) {
 		pass.ExportObjectFact(t.obj, &PurityFact{
 			Verdict:     res.Verdict,
 			Policy:      cfg.ReadPolicy,
+			AllowPanic:  allowPanicFlag,
 			Version:     purityFactVersion,
 			Provisional: res.Provisional,
 		})
@@ -121,7 +144,14 @@ func collectTargets(pass *analysis.Pass) ([]target, error) {
 	for _, file := range pass.Files {
 		for _, decl := range file.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || !hasDirective(fd.Doc) {
+			if !ok {
+				continue
+			}
+			found, allowPanic, err := parsePurityDirective(fd.Doc)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", pass.Fset.Position(fd.Name.Pos()), err)
+			}
+			if !found {
 				continue
 			}
 			obj, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func)
@@ -132,7 +162,7 @@ func collectTargets(pass *analysis.Pass) ([]target, error) {
 			if fn == nil {
 				return nil, fmt.Errorf("purity: no SSA function for %s", fd.Name.Name)
 			}
-			targets = append(targets, target{decl: fd, obj: obj, fn: fn})
+			targets = append(targets, target{decl: fd, obj: obj, fn: fn, allowPanic: allowPanic})
 		}
 	}
 	return targets, nil
@@ -142,24 +172,46 @@ func ssaPkg(pass *analysis.Pass) *buildssa.SSA {
 	return pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA)
 }
 
-func hasDirective(doc *ast.CommentGroup) bool {
+// parsePurityDirective looks for a purity directive in doc. It reports
+// whether one was found, whether panic is allowed for the declaration, and
+// rejects unknown arguments so a typo cannot silently opt a function out of
+// checking.
+func parsePurityDirective(doc *ast.CommentGroup) (found, allowPanic bool, err error) {
 	if doc == nil {
-		return false
+		return false, false, nil
 	}
 	for _, comment := range doc.List {
 		d, ok := ast.ParseDirective(comment.Slash, comment.Text)
-		if !ok {
+		if !ok || d.Tool != directiveTool || d.Name != directiveName {
 			continue
 		}
-		if d.Tool == directiveTool && d.Name == directiveName && d.Args == "" {
-			return true
+		found = true
+		args, err := d.ParseArgs()
+		if err != nil {
+			return false, false, err
+		}
+		for _, arg := range args {
+			switch arg.Arg {
+			case "allow=panic":
+				allowPanic = true
+			default:
+				return false, false, fmt.Errorf("purity: unsupported %s argument %q (supported: allow=panic)", Directive, arg.Arg)
+			}
 		}
 	}
-	return false
+	return found, allowPanic, nil
 }
 
 func strictEnabled(a *analysis.Analyzer) bool {
-	f := a.Flags.Lookup("strict")
+	return flagEnabled(a, "strict")
+}
+
+func allowPanicEnabled(a *analysis.Analyzer) bool {
+	return flagEnabled(a, "allow-panic")
+}
+
+func flagEnabled(a *analysis.Analyzer, name string) bool {
+	f := a.Flags.Lookup(name)
 	return f != nil && f.Value.String() == "true"
 }
 

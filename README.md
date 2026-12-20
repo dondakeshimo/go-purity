@@ -34,7 +34,7 @@ module version.)
 
 ## Status
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-20
 
 | Component | Status |
 |---|---|
@@ -43,6 +43,7 @@ module version.)
 | `go/analysis` analyzer (`analyzer` package) | ✅ Implemented |
 | CLI (via `singlechecker`) | ✅ Implemented |
 | Cross-package facts (`go/analysis`) | ✅ Implemented for direct static calls |
+| Panic opt-in (`-allow-panic` / `allow=panic`) | ✅ Implemented |
 | Escape analysis (phase 2) | 🔜 Roadmap |
 
 ### Core library
@@ -85,6 +86,25 @@ Pass `-strict` to use the strict read policy: reads through pointer, slice, or
 map arguments are then treated as impure (see
 [`docs/purity-spec/`](./docs/purity-spec/)).
 
+By default `panic` is treated as an observable effect (`RPanic`). To accept
+functions that use `panic` only to assert preconditions and invariants, opt in
+globally with `-allow-panic`, or per declaration with the `allow=panic`
+directive argument:
+
+```go
+//purity:pure allow=panic
+func MustPositive(n int) int {
+    if n <= 0 {
+        panic("n must be positive")
+    }
+    return n
+}
+```
+
+`recover` is never exempted: a `//purity:pure allow=panic` function that
+recovers a panic is still reported as impure (`RRecover`), so using panic as
+control flow remains visible at the recovering side.
+
 ### Cross-package resolution
 
 Purity is analyzed one package at a time, but annotated functions publish
@@ -94,13 +114,15 @@ that fact and reuses the core verdict (`PURE`, `IMPURE`, or `UNKNOWN`)
 instead of treating the call as unmodeled.
 
 Facts are keyed by the declared function object and store the verdict, the
-read policy, the fact version, and whether an impure verdict is provisional.
-A fact produced under a different policy or version is not reused: the
-callee is reported as `UNKNOWN` (`RCallsUnknown`) rather than falling back
-to the coarse allowlist/denylist, so an annotated function is never silently
-reclassified. It is never reinterpreted as pure. Only annotated functions
-get facts, and a fact is the core analysis result rather than a promise that
-the declaration is correct.
+read policy, the analyzer-wide `-allow-panic` setting, the fact version, and
+whether an impure verdict is provisional. A fact produced under a different
+policy or version is not reused: the callee is reported as `UNKNOWN`
+(`RCallsUnknown`) rather than falling back to the coarse allowlist/denylist,
+so an annotated function is never silently reclassified. It is never
+reinterpreted as pure. A per-declaration `allow=panic` directive is part of
+the callee's own analysis result and therefore travels with its fact; only
+annotated functions get facts, and a fact is the core analysis result rather
+than a promise that the declaration is correct.
 
 Remaining limits:
 

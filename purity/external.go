@@ -89,7 +89,7 @@ func externalVerdict(fn *ssa.Function, v ExternalVerdict) (Verdict, []Reason) {
 
 // classifyBuiltin classifies a call to a built-in function. The arguments are
 // the call's arguments, used to decide whether a write target is local.
-func (a *Analyzer) classifyBuiltin(b *ssa.Builtin, args []ssa.Value) []Reason {
+func (a *Analyzer) classifyBuiltin(b *ssa.Builtin, args []ssa.Value, allowPanic bool) []Reason {
 	switch b.Name() {
 	case "len", "cap", "min", "max", "complex", "real", "imag":
 		return nil
@@ -115,6 +115,11 @@ func (a *Analyzer) classifyBuiltin(b *ssa.Builtin, args []ssa.Value) []Reason {
 			return nil
 		}
 		return []Reason{{Code: code, Detail: b.Name(), Provisional: kind == rootOther}}
+	case "panic":
+		if allowPanic {
+			return nil
+		}
+		return []Reason{{Code: RPanic, Detail: b.Name()}}
 	case "close":
 		return []Reason{{Code: RClose, Detail: b.Name()}}
 	case "recover":

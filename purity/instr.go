@@ -99,7 +99,9 @@ func (a *Analyzer) instructionReasons(instr ssa.Instruction, si *sharedInfo, cg 
 		info.addReason(Reason{Code: RSelect, Pos: pos})
 
 	case *ssa.Panic:
-		info.addReason(Reason{Code: RPanic, Pos: pos})
+		if !a.panicAllowed(info.fn) {
+			info.addReason(Reason{Code: RPanic, Pos: pos})
+		}
 
 	case *ssa.Go:
 		info.addReason(Reason{Code: RGo, Pos: pos})
@@ -186,7 +188,7 @@ func (a *Analyzer) handleCall(cc *ssa.CallCommon, site ssa.CallInstruction, kind
 	pos := prog.Fset.Position(site.Pos())
 
 	if b, ok := cc.Value.(*ssa.Builtin); ok {
-		for _, r := range a.classifyBuiltin(b, cc.Args) {
+		for _, r := range a.classifyBuiltin(b, cc.Args, a.panicAllowed(info.fn)) {
 			r.Pos = pos
 			info.addReason(r)
 		}
@@ -240,6 +242,14 @@ func externalReasons(v Verdict, reasons []Reason) []Reason {
 		return nil
 	}
 	return reasons
+}
+
+// panicAllowed reports whether panic in fn is treated as non-observable.
+func (a *Analyzer) panicAllowed(fn *ssa.Function) bool {
+	if a.cfg.AllowPanic {
+		return true
+	}
+	return a.cfg.AllowPanicFor != nil && a.cfg.AllowPanicFor(fn)
 }
 
 // readRefReason reports whether reading through v violates referential

@@ -25,6 +25,7 @@
 
 - 判定不能（`UNKNOWN`）はデフォルトで fail として扱うが、`IMPURE` とは区別して報告する（allow 注釈などによる救済を想定）。
 - 未 annotated の外部（標準ライブラリ等）の関数は allowlist/denylist 方式で扱い、どちらにも無い関数は `UNKNOWN`（→ fail）とする。`go/analysis` フロントエンドでは、annotated 関数の verdict は Fact で伝播する（[パッケージ間解決（Facts）](#パッケージ間解決facts)）。
+- `panic` は既定で `IMPURE`（`RPanic`）。事前条件違反の表明として `panic` を使う関数に限り、明示的な opt-in（`Config.AllowPanic` / analyzer の `-allow-panic` フラグ、または `//purity:pure allow=panic` 宣言単位指定）で非観測とみなす。`recover` は opt-in 後も常に `IMPURE`（`RRecover`）。
 
 ## 解析の範囲と制約
 
@@ -45,9 +46,9 @@
 
 `go/analysis` フロントエンドは、annotated 関数のコア判定結果を object fact（`analyzer.PurityFact`）として export し、依存パッケージの直接的な静的呼び出しで import する。
 
-- Fact は `Verdict` / `Policy`（`ReadPolicy`） / `Version` / `Provisional` を持つ。`token.Position` や `*ssa.Function` など gob 非対応・プロセス依存の値は含めない。
+- Fact は `Verdict` / `Policy`（`ReadPolicy`） / `AllowPanic`（analyzer 全体の `-allow-panic` 設定） / `Version` / `Provisional` を持つ。`token.Position` や `*ssa.Function` など gob 非対応・プロセス依存の値は含めない。
 - export 対象は `//purity:pure` で annotated された関数のみ。未 annotated の外部関数は従来どおり allowlist/denylist か `UNKNOWN`。
-- `ReadPolicy` または `Version` が一致しない Fact は採用せず、`UNKNOWN`（`RCallsUnknown`）として扱う。annotated 関数を粗い allowlist/denylist で再分類しないため、フォールバックはしない。soundness を優先する。
+- `ReadPolicy` / `AllowPanic` / `Version` が一致しない Fact は採用せず、`UNKNOWN`（`RCallsUnknown`）として扱う。annotated 関数を粗い allowlist/denylist で再分類しないため、フォールバックはしない。soundness を優先する。宣言単位の `allow=panic` は callee 自身の解析結果に含まれて Fact で伝播するため、呼び出し側が opt-in しなくても callee の純粋 verdict を再利用できる。
 - Fact はコアの判定結果であり、ユーザーの宣言を無条件に信用する contract ではない。`IMPURE` / `UNKNOWN` もそのまま伝播する。`Provisional` も伝播する。
 - 解決するのは直接的な静的呼び出しのみ。interface method や関数値の動的呼び出しは `OpenWorld` のまま `UNKNOWN`。
 - `go/analysis` の SSA では、ジェネリック関数のインスタンスの object が origin 宣言を指すため、Fact は origin 単位で共有される。型パラメータのメソッド呼び出しは動的ディスパッチとして `UNKNOWN` のままなので、特定のインスタンス化によって Fact が過大に `PURE` になることはない。
@@ -60,6 +61,20 @@
 - 参照透過: `RReadGlobal` / `RReadParam` / `RReadShared` / `RMapRange` / `RRecv`
 - 呼び出し: `RCallsImpure` / `RCallsUnknown` / `RIndirectCall` / `RExternalUnmodeled` / `RDefer`
 - 特殊: `RUnsafe` / `RReflect` / `RCgo`
+
+## panic の扱い（opt-in）
+
+`panic` は通常の関数では観測可能な効果（`RPanic`）として `IMPURE` になる。事前条件・不変条件の表明としてのみ `panic` を使う関数を純粋と認めるため、次の明示的な opt-in を用意する。
+
+| opt-in | 範囲 |
+|---|---|
+| `Config.AllowPanic: true` / analyzer `-allow-panic` | 解析対象の全関数 |
+| `//purity:pure allow=panic` | その宣言（本体内の入れ子クロージャを含む）のみ |
+
+- opt-in が免除するのは `panic` のみ。`recover` は常に `IMPURE`（`RRecover`）とし、panic を制御フローに使う側を捕捉する。
+- `panic` 以外の副作用（グローバル書き込み、参照型引数への書き込み、不純関数呼び出し等）は opt-in 後も従来どおり `IMPURE`。
+- 未宣言のヘルパ関数は opt-in されない。`allow=panic` 宣言から呼ばれるヘルパの `panic` は、そのヘルパ自身が opt-in されない限り `IMPURE` として伝播する。
+- 未知の directive 引数は typo で検査対象が黙って外れないよう解析エラーにする。
 
 ## 読み出しポリシー（ReadPolicy）
 
